@@ -77,15 +77,23 @@ interface StickerDao {
     )
     suspend fun markOrphansMissing(now: Long): Int
 
-    /** A MISSING sticker whose file came back returns to PENDING (annotations, if any, are still there). */
+    /**
+     * A MISSING sticker whose file came back returns to INDEXED if it still has its description,
+     * otherwise to PENDING. (It used to always go to PENDING, showing described stickers as "Not described".)
+     */
     @Query(
         """
-        UPDATE stickers SET status = 'PENDING', updated_at = :now
+        UPDATE stickers SET status = CASE WHEN description IS NOT NULL THEN 'INDEXED' ELSE 'PENDING' END,
+          updated_at = :now
         WHERE status = 'MISSING' AND id IN
           (SELECT sticker_id FROM sticker_files WHERE missing_since IS NULL AND sticker_id IS NOT NULL)
         """,
     )
     suspend fun reviveReturned(now: Long): Int
+
+    /** Repairs stickers that have a description but were left in the "Not described" queue. */
+    @Query("UPDATE stickers SET status = 'INDEXED', status_error = NULL WHERE status = 'PENDING' AND description IS NOT NULL")
+    suspend fun fixDescribedPending(): Int
 
     /** Stickers an earlier scan left unfinished, or Lottie stickers still worth another render attempt. */
     @Query(

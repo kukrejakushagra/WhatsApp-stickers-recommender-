@@ -90,11 +90,11 @@ class StickerIngestor(
             sticker.copy(status = StickerStatus.FAILED, statusError = "file couldn't be read again", attempts = sticker.attempts + 1)
         } else {
             derivePreviews(sticker, bytes, format).let { r ->
-                if (r.status == StickerStatus.PENDING) r else r.copy(attempts = sticker.attempts + 1)
+                if (r.status == StickerStatus.PENDING || r.status == StickerStatus.INDEXED) r else r.copy(attempts = sticker.attempts + 1)
             }
         }
         db.stickers().update(updated.copy(updatedAt = now))
-        return updated.status == StickerStatus.PENDING
+        return updated.status == StickerStatus.PENDING || updated.status == StickerStatus.INDEXED
     }
 
     private suspend fun derivePreviews(sticker: StickerEntity, bytes: ByteArray, format: StickerFormat): StickerEntity = try {
@@ -107,7 +107,7 @@ class StickerIngestor(
                 } else {
                     saveFrames(sticker.id, r)
                     sticker.copy(thumbnailPath = r.thumbnailPath, durationMs = r.durationMs,
-                        frameCount = r.frames.size, status = StickerStatus.PENDING, statusError = null)
+                        frameCount = r.frames.size, status = readyStatus(sticker), statusError = null)
                 }
             }
             StickerFormat.WEBP_ANIMATED -> {
@@ -115,7 +115,7 @@ class StickerIngestor(
                 if (r != null && r.frames.isNotEmpty()) {
                     saveFrames(sticker.id, r)
                     sticker.copy(thumbnailPath = r.thumbnailPath, durationMs = r.durationMs,
-                        status = StickerStatus.PENDING, statusError = null)
+                        status = readyStatus(sticker), statusError = null)
                 } else {
                     // Keyframes failed: still show a still thumbnail from the platform decoder.
                     sticker.copy(
@@ -125,7 +125,7 @@ class StickerIngestor(
                     )
                 }
             }
-            else -> sticker.copy(thumbnailPath = thumbnailer.ensureThumbnail(sha, bytes), status = StickerStatus.PENDING, statusError = null)
+            else -> sticker.copy(thumbnailPath = thumbnailer.ensureThumbnail(sha, bytes), status = readyStatus(sticker), statusError = null)
         }
     } catch (e: Throwable) {
         if (e is OutOfMemoryError) System.gc()
@@ -149,3 +149,6 @@ class StickerIngestor(
         )
     }
 }
+
+/** Previews done: back in the describe queue unless the sticker already has its description. */
+internal fun readyStatus(s: StickerEntity) = if (s.description != null) StickerStatus.INDEXED else StickerStatus.PENDING

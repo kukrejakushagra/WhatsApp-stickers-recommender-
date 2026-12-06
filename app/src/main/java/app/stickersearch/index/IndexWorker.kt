@@ -98,6 +98,7 @@ class IndexWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         }
         val missingStickers = db.stickers().markOrphansMissing(now)
         db.stickers().reviveReturned(now)
+        db.stickers().fixDescribedPending()
         db.runs().insert(
             ScanRunEntity(
                 startedAt = started, finishedAt = System.currentTimeMillis(), trigger = trigger,
