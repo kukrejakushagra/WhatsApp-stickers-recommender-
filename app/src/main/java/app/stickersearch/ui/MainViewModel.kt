@@ -282,6 +282,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Sync.schedule(application)
         refreshModels()
         rerenderBlankLottieOnce()
+        // Described stickers an older scan put back in the "Not described" queue: show them as described again.
+        viewModelScope.launch(Dispatchers.IO) { runCatching { db.stickers().fixDescribedPending() } }
         _state.update { it.copy(search = it.search.copy(recent = recentSearches())) }
         viewModelScope.launch {
             // Room re-runs this on every write to the stickers table (each description, each vector),

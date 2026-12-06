@@ -42,5 +42,9 @@
   "54": {
     "en-GB": "• Fixes Lottie stickers made of pictures or text showing as unreadable: they're checked again by themselves and become searchable\n• Clearer help when a sticker still can't be read, with Describe it myself\n• The sticker details panel is no longer see-through",
     "hi-IN": "• चित्रों या टेक्स्ट से बने Lottie स्टिकर अब पढ़े जा सकते हैं: वे अपने-आप दोबारा जाँचे जाते हैं और खोज में आते हैं\n• अगर कोई स्टिकर फिर भी न पढ़ा जाए तो साफ़ मदद, और खुद बताने का विकल्प\n• स्टिकर की जानकारी वाला पैनल अब पारदर्शी नहीं है"
+  },
+  "55": {
+    "en-GB": "• Fixes described stickers sometimes showing as Not described (in the filter, the counts and the badge). They're corrected by themselves when you open the app\n• Stickers that come back after a rescan keep their description instead of being described again",
+    "hi-IN": "• पहले से बताए गए स्टिकर कभी-कभी \"बताए नहीं गए\" में दिखते थे (फ़िल्टर, गिनती और बैज में): ऐप खोलते ही यह अपने-आप ठीक हो जाता है\n• दोबारा स्कैन के बाद लौटे स्टिकर अपना विवरण रखते हैं, उन्हें फिर से बताने की ज़रूरत नहीं"
   }
 }
