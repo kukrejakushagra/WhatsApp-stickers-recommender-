@@ -46,6 +46,18 @@ script tells you if so). Switch to the faster gemma3:4b by starting it with --ch
 If Ollama stops while it's working, the script starts it again (or waits for it, if it's your
 own Ollama) instead of skipping stickers; nothing is lost.
 
+When it's done
+--------------
+Before it starts, it asks two questions (both default to No, so just press Enter to skip):
+- "Delete Ollama and the model when it's all done?" Frees the space they use (about 2-10 GB).
+  Only what was downloaded into the "AI model" folder is deleted; an Ollama you installed
+  yourself is never touched. results.jsonl always stays. You'd download them again to describe
+  more stickers later.
+- "Shut down this computer when it's all done?" Handy overnight. You get a 60-second countdown
+  first: press Enter (or Ctrl+C) to cancel.
+Neither happens if you pause. In a terminal you can also start it with --cleanup-when-done
+and/or --shutdown-when-done.
+
 Pause and continue
 ------------------
 - Press Enter to pause. It finishes the stickers it's working on, saves them, and says how many
