@@ -658,7 +658,8 @@ private fun PcPanel(state: UiState, actions: AppActions) {
         KdsInfo(
             "Faster: describe on a PC",
             ("Export your stickers to a file (%,d aren't described yet), copy it to your computer, extract it and double-click " +
-                "the starter inside; it runs a local AI model (Ollama), and the README explains each step. It takes hours instead " +
+                "the starter inside. The first time, it asks, then downloads what it needs (Ollama and an AI model) into that folder, " +
+                "and nowhere else; the README explains each step. It takes hours instead " +
                 "of nights. Then import results.jsonl here. Your stickers only go where you copy them; nothing is uploaded.").format(left),
         )
         Spacer(Modifier.height(10.dp))

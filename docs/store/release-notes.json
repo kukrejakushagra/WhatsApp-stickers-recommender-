@@ -46,5 +46,9 @@
   "55": {
     "en-GB": "• Fixes described stickers sometimes showing as Not described (in the filter, the counts and the badge). They're corrected by themselves when you open the app\n• Stickers that come back after a rescan keep their description instead of being described again",
     "hi-IN": "• पहले से बताए गए स्टिकर कभी-कभी \"बताए नहीं गए\" में दिखते थे (फ़िल्टर, गिनती और बैज में): ऐप खोलते ही यह अपने-आप ठीक हो जाता है\n• दोबारा स्कैन के बाद लौटे स्टिकर अपना विवरण रखते हैं, उन्हें फिर से बताने की ज़रूरत नहीं"
+  },
+  "56": {
+    "en-GB": "• Describe on a PC is now one double-click: the first time, the starter asks, then downloads Python (if needed), Ollama and the AI model into its own folder by itself. Nothing is installed anywhere else\n• A model you downloaded before is reused when you export again",
+    "hi-IN": "• PC पर विवरण अब एक डबल-क्लिक में: पहली बार स्टार्टर पूछकर, ज़रूरत हो तो Python, Ollama और AI मॉडल अपने ही फ़ोल्डर में खुद डाउनलोड करता है। कहीं और कुछ इंस्टॉल नहीं होता\n• दोबारा एक्सपोर्ट करने पर पहले डाउनलोड किया मॉडल फिर से इस्तेमाल होता है"
   }
 }

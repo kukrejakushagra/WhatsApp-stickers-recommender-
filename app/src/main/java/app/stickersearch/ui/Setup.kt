@@ -198,7 +198,7 @@ private fun Describe(state: UiState, actions: AppActions) {
     Option(
         title = "On a computer", badge = "Fastest", tone = BadgeTone.SOFT,
         body = "Free, no sign-in. Export your stickers, double-click the starter on the PC, then import the results. " +
-            "Ollama downloads its own model on the PC. A few hours instead of many nights.",
+            "The first time, it asks, then downloads the AI into that folder by itself. A few hours instead of many nights.",
         action = "Show me how",
     ) { actions.finishSetupQuietly(); actions.openSettingsAt("pc") }
     Spacer(Modifier.height(12.dp))

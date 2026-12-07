@@ -6,12 +6,6 @@ as four frames on one picture) and the exact instructions the phone's AI uses. A
 graphics card does them in hours instead of nights. Your stickers stay with you: nothing here is
 uploaded anywhere.
 
-Before you start (once)
------------------------
-- Install Ollama from https://ollama.com and open it. It then runs quietly in the background.
-- Install Python 3 from https://www.python.org/downloads/
-  (on Windows, tick "Add python.exe to PATH" in the installer).
-
 Run it
 ------
 1. If you haven't yet: right-click the zip and choose "Extract All". Use the extracted folder,
@@ -22,22 +16,35 @@ Run it
      unidentified developer: right-click the file, choose Open, then Open again.
    - Linux: double-click "start-linux.sh" and choose Run (or Run in Terminal), or in a terminal
      in this folder run:  ./start-linux.sh
-3. The first time, it asks which model to use and downloads it (only the model is downloaded;
-   your stickers never leave this PC):
-     1) gemma3:12b  best; needs a graphics card with about 10 GB of memory, or a Mac with 16 GB
-     2) gemma3:4b   faster; for laptops and modest PCs
-   Your choice is remembered for next time. It also asks whether to redo the stickers your
+3. The first time, it sets up everything itself, after asking:
+   - It asks which model to use:
+       1) gemma3:12b  best; needs a graphics card with about 10 GB of memory, or a Mac with
+          16 GB (8.1 GB download)
+       2) gemma3:4b   faster; for laptops and modest PCs (3.3 GB download)
+   - It shows what it will download and how big it is, and asks before downloading:
+       Python (about 11-80 MB, only if this computer doesn't have it), Ollama, the program that
+       runs the AI (0.2 GB on a Mac, about 1.7 GB on Windows and Linux), and the model.
+   - Everything goes in the "AI model" folder next to this README. Nothing is installed
+     anywhere else; delete that folder to remove it all. Only these downloads come in: your
+     stickers never leave this computer.
+   - Already have Ollama with gemma3? It's used as it is and nothing is downloaded.
+   - Exported again from the phone later? The new folder offers to use the model you already
+     downloaded, so it isn't downloaded twice.
+   Your choices are remembered for next time. It also asks whether to redo the stickers your
    phone's AI already described (a PC model usually does better). That answer is remembered
    too; start with --ask-again to be asked again.
 4. It shows progress and the time left. Results are saved in this folder as results.jsonl.
 
+Linux only: unpacking Ollama needs the small "zstd" tool (most desktops have it). If it's
+missing, the script says so before downloading anything:  sudo apt install zstd
+
 Too slow, or Ollama keeps stopping? The model is probably too big for this PC's memory (the
 script tells you if so). Switch to the faster gemma3:4b by starting it with --choose-model:
-   Windows (in a terminal in this folder):  py describe.py --choose-model
+   Windows (in a terminal in this folder):  "Start on Windows.bat" --choose-model
    Mac (Terminal in this folder):           ./"Start on Mac.command" --choose-model
    Linux (terminal in this folder):         ./start-linux.sh --choose-model
-If Ollama stops while it's working, the script waits for it to come back (open Ollama again)
-instead of skipping stickers; nothing is lost.
+If Ollama stops while it's working, the script starts it again (or waits for it, if it's your
+own Ollama) instead of skipping stickers; nothing is lost.
 
 Pause and continue
 ------------------
@@ -66,5 +73,6 @@ in the app always stay on top.
 
 Other model servers
 -------------------
+An Ollama you run yourself:  python describe.py --url http://localhost:11434
 LM Studio, llama.cpp server or vLLM work too. In a terminal in this folder:
     python describe.py --api openai --url http://localhost:1234/v1 --model <name>

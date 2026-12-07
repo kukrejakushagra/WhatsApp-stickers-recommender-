@@ -9,7 +9,8 @@ Extract the export zip ("Extract All"), then in that folder either double-click
 
 It runs a vision model on this computer (Ollama) over every sticker in the folder, using the same
 prompt as the phone, and writes results.jsonl into the same folder. The first time it helps you
-pick and download a model.
+pick a model and, after asking, downloads Ollama and the model into "AI model" in this folder
+(an Ollama you already have is used instead).
 
 Pause any time by pressing Enter (or Ctrl+C): the stickers in progress are finished and saved
 first. You can then import results.jsonl on the phone, and later start it again to carry on where
@@ -20,14 +21,20 @@ the script talks only to a model server on this machine or your home network, an
 anything else unless you pass --allow-remote.
 """
 import argparse
+import atexit
 import base64
 import collections
+import hashlib
 import ipaddress
 import json
 import os
+import platform
+import shutil
 import signal
 import socket
+import subprocess
 import sys
+import tarfile
 import threading
 import time
 import urllib.error
@@ -158,8 +165,9 @@ def readable(raw: str) -> bool:
 
 
 MODELS = [
-    ("gemma3:12b", "best descriptions; needs a graphics card with about 10 GB of memory, or a Mac with 16 GB"),
-    ("gemma3:4b", "faster and smaller; for laptops and modest PCs"),
+    ("gemma3:12b", "best descriptions; needs a graphics card with about 10 GB of memory, or a Mac with 16 GB "
+                   "(8.1 GB download)"),
+    ("gemma3:4b", "faster and smaller; for laptops and modest PCs (3.3 GB download)"),
 ]
 
 
@@ -169,8 +177,8 @@ def ollama_models(url: str) -> list:
         with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=10) as r:
             return [m.get("name", "") for m in json.loads(r.read()).get("models", [])]
     except (urllib.error.URLError, OSError):
-        sys.exit("Ollama isn't running on this computer.\n"
-                 "Install it from https://ollama.com, open it (it then runs in the background), and start this again.")
+        sys.exit(f"Nothing answers at {url}. Start that model server (for Ollama: open it), and start this again.\n"
+                 "Or start this without --url: it then offers to set up Ollama in this folder.")
 
 
 def has_model(names: list, model: str) -> bool:
@@ -205,20 +213,451 @@ def choose_model(url: str, names: list, interactive: bool, force: bool = False) 
         sys.exit("--choose-model needs a keyboard: run it in a terminal window, or pass --model gemma3:4b instead.")
     if not interactive:
         sys.exit(f"Ollama has no vision model for this yet. Run:  ollama pull {MODELS[0][0]}   (or {MODELS[1][0]} on a smaller PC)")
+    model = pick_model()
+    if not has_model(names, model):
+        pull_model(url, model)
+    return model
+
+
+def pick_model() -> str:
+    """Asks which model to use (the first-run menu)."""
     print("Which model should describe your stickers?")
     for i, (m, why) in enumerate(MODELS, 1):
         print(f"  {i}) {m}: {why}")
     while True:
         pick = input("Type 1 or 2 (or a model name) and press Enter [1]: ").strip() or "1"
         if pick.isdigit() and 1 <= int(pick) <= len(MODELS):
-            model = MODELS[int(pick) - 1][0]
-            break
+            return MODELS[int(pick) - 1][0]
         if pick and not pick.isdigit():
-            model = pick
-            break
-    if not has_model(names, model):
-        pull_model(url, model)
-    return model
+            return pick
+
+
+# ---------------- One-click setup: Ollama and the model, in this folder ----------------
+#
+# If Ollama isn't already on this computer with a model, this offers to download Ollama (the
+# program that runs the AI) and the model into "AI model" next to this script, and runs its own
+# private copy of Ollama from there. Nothing is installed anywhere else: deleting the folder removes
+# it all. It always asks first, with the sizes.
+
+AI_DIR = "AI model"
+PRIVATE_PORT = 11435  # not Ollama's usual 11434, so it never clashes with an Ollama that's installed
+OLLAMA_DOWNLOADS = os.environ.get("STICKER_SEARCH_OLLAMA_BASE", "https://github.com/ollama/ollama/releases/latest/download")
+OLLAMA_SIZE_GB = {"ollama-windows-amd64.zip": 1.8, "ollama-windows-arm64.zip": 0.5, "ollama-darwin.tgz": 0.2,
+                  "ollama-linux-amd64.tar.zst": 1.7, "ollama-linux-arm64.tar.zst": 1.8}
+MODEL_SIZE_GB = {"gemma3:12b": 8.1, "gemma3:4b": 3.3}
+REMEMBER = os.path.join(os.path.expanduser("~"), ".ai-sticker-search-pc.json")
+PRIVATE = None  # the private Ollama this run started, if any
+
+
+def ollama_asset(system: str = "", machine: str = "") -> str:
+    """The Ollama download for this computer, or "" if there isn't one."""
+    system = (system or platform.system()).lower()
+    # Windows reports the real processor here even when Python itself runs emulated.
+    machine = (machine or os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE")
+               or platform.machine()).lower()
+    arm = machine in ("arm64", "aarch64", "arm64e", "armv8l", "armv8")
+    if system == "windows":
+        return "ollama-windows-arm64.zip" if arm else "ollama-windows-amd64.zip"
+    if system == "darwin":
+        return "ollama-darwin.tgz"
+    if system == "linux":
+        return f"ollama-linux-{'arm64' if arm else 'amd64'}.tar.zst"
+    return ""
+
+
+def parse_sha256sums(text: str) -> dict:
+    """sha256sum.txt lines ("<hash>  ./<file>") as {file: hash}."""
+    sums = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and len(parts[0]) == 64:
+            sums[parts[-1].lstrip("*").replace("./", "", 1)] = parts[0].lower()
+    return sums
+
+
+def gb(n_bytes: float) -> str:
+    return f"{n_bytes / 1e9:.1f} GB"
+
+
+def _fetch(url: str, timeout: float = 60):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "AI-Sticker-Search-PC"}), timeout=timeout)
+
+
+def download(url: str, dest: str, label: str, tries: int = 6) -> None:
+    """Downloads url to dest with progress. A cut-off download carries on where it stopped (dest.part)."""
+    part = dest + ".part"
+    for attempt in range(1, tries + 1):
+        have = os.path.getsize(part) if os.path.exists(part) else 0
+        headers = {"User-Agent": "AI-Sticker-Search-PC"}
+        if have:
+            headers["Range"] = f"bytes={have}-"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as r:
+                if have and r.status != 206:
+                    have = 0  # the server sent the whole file again
+                total = have + int(r.headers.get("Content-Length") or 0)
+                done, shown = have, 0.0
+                with open(part, "ab" if have else "wb") as f:
+                    while True:
+                        chunk = r.read(1 << 20)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        done += len(chunk)
+                        if time.time() - shown > 0.5:
+                            shown = time.time()
+                            pct = f" {done / total * 100:5.1f}%" if total else ""
+                            print(f"\r  {label}: {done / 1e6:,.0f} of {total / 1e6:,.0f} MB{pct}   " if total
+                                  else f"\r  {label}: {done / 1e6:,.0f} MB   ", end="", flush=True)
+                if total and done < total:
+                    raise OSError("the download stopped early")
+            os.replace(part, dest)
+            print(f"\r  {label}: done ({done / 1e6:,.0f} MB).{' ' * 30}", flush=True)
+            return
+        except urllib.error.HTTPError as e:
+            if e.code == 416 and have:  # asked for bytes past the end: the .part file is already complete
+                os.replace(part, dest)
+                return
+            if attempt == tries or e.code in (403, 404):
+                sys.exit(f"\nCouldn't download {label} ({e.code} {e.reason}). Check the internet connection and start again.")
+        except (urllib.error.URLError, OSError) as e:
+            if attempt == tries:
+                sys.exit(f"\nCouldn't download {label}: {e}. Start again to carry on where it stopped.")
+        print(f"\n  The connection dropped; trying again ({attempt}/{tries - 1})...", flush=True)
+        time.sleep(min(30, 3 * attempt))
+
+
+def sha256_of(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _inside(root: str, name: str) -> bool:
+    root = os.path.realpath(root)
+    return os.path.realpath(os.path.join(root, name)).startswith(root + os.sep)
+
+
+def extract(archive: str, dest: str) -> None:
+    """Unpacks Ollama's .zip, .tgz or .tar.zst into dest, refusing anything that points outside it."""
+    os.makedirs(dest, exist_ok=True)
+    if archive.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            if not all(_inside(dest, n) for n in z.namelist()):
+                sys.exit("The Ollama download has unexpected paths in it; stopped to be safe.")
+            z.extractall(dest)
+        return
+    if archive.endswith(".tgz") or archive.endswith(".tar.gz"):
+        with tarfile.open(archive, "r:gz") as t:
+            _safe_extract(t, dest)
+        return
+    # .tar.zst (Linux): Python 3.14 reads zstd itself; otherwise use the system's tar or zstd.
+    try:
+        from compression import zstd  # type: ignore[import-not-found]
+        with zstd.open(archive) as zf, tarfile.open(fileobj=zf, mode="r|") as t:
+            _safe_extract(t, dest)
+        return
+    except ImportError:
+        pass
+    if shutil.which("zstd"):
+        with subprocess.Popen(["zstd", "-dc", archive], stdout=subprocess.PIPE) as zp:
+            with tarfile.open(fileobj=zp.stdout, mode="r|") as t:
+                _safe_extract(t, dest)
+        if zp.returncode == 0:
+            return
+    sys.exit(ZSTD_HELP)
+
+
+ZSTD_HELP = ("Unpacking Ollama on Linux needs the small 'zstd' tool, which isn't installed. Install it, then start this again:\n"
+             "  Ubuntu/Debian: sudo apt install zstd     Fedora: sudo dnf install zstd     Arch: sudo pacman -S zstd")
+
+
+def can_unzstd() -> bool:
+    try:
+        from compression import zstd  # type: ignore[import-not-found]  # noqa: F401  (Python 3.14+)
+        return True
+    except ImportError:
+        return bool(shutil.which("zstd"))
+
+
+def _safe_extract(t: tarfile.TarFile, dest: str) -> None:
+    if hasattr(tarfile, "data_filter"):
+        t.extractall(dest, filter="data")
+        return
+    for m in t:  # older Python: check each entry by hand
+        if not _inside(dest, m.name) or (m.issym() or m.islnk()) and not _inside(dest, os.path.join(os.path.dirname(m.name), m.linkname)):
+            sys.exit("The Ollama download has unexpected paths in it; stopped to be safe.")
+        t.extract(m, dest)
+
+
+def find_ollama_binary(folder: str) -> str:
+    """The ollama program inside an unpacked download (Windows: ollama.exe; Linux: bin/ollama)."""
+    for rel in ("ollama.exe", "ollama", os.path.join("bin", "ollama")):
+        p = os.path.join(folder, rel)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def system_ollama_binary() -> str:
+    """An Ollama already installed on this computer, if any (it's then used instead of downloading one)."""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    for p in ("/Applications/Ollama.app/Contents/Resources/ollama",
+              os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")):
+        if p and os.path.isfile(p):
+            return p
+    return ""
+
+
+def folder_has_model(ai_dir: str, model: str) -> bool:
+    """Whether the model is already downloaded into this AI model folder (no server needed to tell)."""
+    name, _, tag = model.partition(":")
+    return os.path.isfile(os.path.join(ai_dir, "models", "manifests", "registry.ollama.ai", "library", name, tag or "latest"))
+
+
+def server_models(url: str):
+    """Model names of an Ollama answering at url, or None if nothing answers there."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/tags", timeout=3) as r:
+            return [m.get("name", "") for m in json.loads(r.read()).get("models", [])]
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+class PrivateOllama:
+    """This folder's own Ollama, on its own port, with its models kept in the folder. Stopped on exit."""
+
+    def __init__(self, binary: str, ai_dir: str):
+        self.binary, self.ai_dir = binary, ai_dir
+        self.url = f"http://127.0.0.1:{PRIVATE_PORT}"
+        self.proc = None
+        self.restarts = 0
+        self._job = None
+
+    def start(self) -> None:
+        if server_models(self.url) is not None:
+            return  # one left running by an earlier run (e.g. its window was closed): use it
+        home = os.path.join(self.ai_dir, "home")  # Ollama keeps a key and a cache in "home": keep them in the folder too
+        os.makedirs(home, exist_ok=True)
+        env = dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{PRIVATE_PORT}",
+                   OLLAMA_MODELS=os.path.join(self.ai_dir, "models"), HOME=home, USERPROFILE=home)
+        log = open(os.path.join(self.ai_dir, "ollama.log"), "ab")
+        kwargs = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": subprocess.STDOUT, "env": env}
+        if os.name == "nt":
+            # No window of its own, and Ctrl+C here (pause) doesn't reach it.
+            kwargs["creationflags"] = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True  # Ctrl+C pauses this script; it doesn't stop the model
+        self.proc = subprocess.Popen([self.binary, "serve"], **kwargs)
+        log.close()
+        self._tie_to_this_window()
+        for _ in range(120):
+            if server_models(self.url) is not None:
+                return
+            if self.proc.poll() is not None:
+                break
+            time.sleep(0.5)
+        tail = ""
+        try:
+            with open(os.path.join(self.ai_dir, "ollama.log"), encoding="utf-8", errors="replace") as f:
+                tail = "".join(f.readlines()[-8:])
+        except OSError:
+            pass
+        sys.exit(f"Ollama (in {self.ai_dir}) didn't start. The last lines of its log, ollama.log:\n{tail}")
+
+    def _tie_to_this_window(self) -> None:
+        """Windows: if this window is closed, Windows stops this Ollama too (a job object)."""
+        if os.name != "nt" or self.proc is None:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+            k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            job = k32.CreateJobObjectW(None, None)
+
+            class Limits(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD)]
+
+            class Extended(ctypes.Structure):
+                _fields_ = [("Basic", Limits), ("Io", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            info = Extended()
+            info.Basic.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))  # 9: extended limits
+            handle = k32.OpenProcess(0x0001 | 0x0100, False, self.proc.pid)  # PROCESS_TERMINATE | PROCESS_SET_QUOTA
+            if handle and k32.AssignProcessToJobObject(job, handle):
+                self._job = job  # kept open for as long as this script runs
+            if handle:
+                k32.CloseHandle(handle)
+        except Exception:
+            pass  # best effort: stop() still ends it on a normal exit
+
+    def alive(self) -> bool:
+        return self.proc is None or self.proc.poll() is None
+
+    def restart(self) -> bool:
+        """After a crash (often out of memory): start it again, at most 3 times."""
+        if self.alive() or self.restarts >= 3:
+            return False
+        self.restarts += 1
+        self.proc = None
+        try:
+            self.start()
+            return True
+        except SystemExit:
+            return False
+
+    def stop(self) -> None:
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
+def _remembered_ai_dir() -> str:
+    try:
+        with open(REMEMBER, encoding="utf-8") as f:
+            return json.load(f).get("ai_dir", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _remember_ai_dir(ai_dir: str) -> None:
+    try:
+        with open(REMEMBER, "w", encoding="utf-8") as f:
+            json.dump({"ai_dir": ai_dir}, f)
+    except OSError:
+        pass
+
+
+MANUAL_STEPS = ("To set it up yourself instead: install Ollama from https://ollama.com, open it, and start this again.\n"
+                "It then downloads only the model, into Ollama's own folder.")
+
+
+def sizes_needed(asset: str, ai_dir: str) -> bool:
+    return bool(asset) and not os.path.exists(os.path.join(ai_dir, asset))
+
+
+def prepare_ollama(export_folder: str, args, settings: dict, interactive: bool) -> str:
+    """
+    Makes sure a model server with a model is ready, and returns its address.
+    An Ollama already running with a usable model is used as it is. Otherwise, after asking, Ollama
+    and the model are downloaded into "AI model" here, and a private Ollama is started from there.
+    """
+    global PRIVATE
+    usual = "http://localhost:11434"
+    wanted = args.model or (None if args.choose_model else settings.get("model"))
+    names = server_models(usual)
+    if names is not None and not args.choose_model:
+        if (wanted and has_model(names, wanted)) or (not wanted and any(has_model(names, m) for m, _ in MODELS)):
+            return usual
+
+    ai_dir = os.path.join(export_folder, AI_DIR)
+    earlier = _remembered_ai_dir()
+    here_ready = bool(find_ollama_binary(os.path.join(ai_dir, "ollama"))) or any(folder_has_model(ai_dir, m) for m, _ in MODELS)
+    if (not here_ready and earlier and os.path.normcase(os.path.abspath(earlier)) != os.path.normcase(os.path.abspath(ai_dir))
+            and any(folder_has_model(earlier, m) for m, _ in MODELS)):
+        if not interactive or _yes_no(f"Use the AI model you downloaded before, in {earlier}?", True):
+            ai_dir = earlier
+
+    binary = find_ollama_binary(os.path.join(ai_dir, "ollama")) or system_ollama_binary()
+    if not wanted:
+        have = [m for m, _ in MODELS if folder_has_model(ai_dir, m)]
+        if have and not args.choose_model:
+            wanted = have[0]
+        elif not interactive:
+            sys.exit("No AI model is set up on this computer yet. Double-click the starter in this folder "
+                     "(it asks before downloading anything), or:\n" + MANUAL_STEPS)
+        else:
+            wanted = pick_model()
+    if names is not None and has_model(names, wanted):
+        args.model, args.choose_model = wanted, False  # the Ollama already here has it: nothing to download
+        return usual
+    model_needed = not folder_has_model(ai_dir, wanted)
+    asset = "" if binary else ollama_asset()
+    if not binary and not asset:
+        sys.exit(f"There's no Ollama download for this computer ({platform.system()} {platform.machine()}).\n" + MANUAL_STEPS)
+    if asset.endswith(".zst") and not can_unzstd():
+        sys.exit(ZSTD_HELP)  # say so before a 1.7 GB download, not after
+
+    if sizes_needed(asset, ai_dir) or model_needed:
+        if not interactive:
+            sys.exit(f"{wanted} isn't downloaded yet. Double-click the starter in this folder (it asks first), or:\n"
+                     + MANUAL_STEPS)
+        sizes = []
+        if asset and not os.path.exists(os.path.join(ai_dir, asset)):  # a finished earlier download isn't fetched again
+            sizes.append(("Ollama, the program that runs the AI", OLLAMA_SIZE_GB.get(asset, 1.8)))
+        if model_needed:
+            sizes.append((f"the {wanted} model", MODEL_SIZE_GB.get(wanted, 5.0)))
+        need = sum(s for _, s in sizes)
+        os.makedirs(ai_dir, exist_ok=True)
+        free = shutil.disk_usage(ai_dir).free / 1e9
+        print("\nTo describe stickers on this computer, it needs to download:")
+        for what, size in sizes:
+            print(f"  - {what:40} about {size:.1f} GB")
+        print(f"It all goes in this folder:  {ai_dir}")
+        print("Nothing is installed anywhere else: delete that folder to remove it. Your stickers aren't uploaded;\n"
+              f"only these downloads come in. Free space there: {free:,.0f} GB.")
+        if free < need + 2:
+            sys.exit(f"There isn't enough free space: about {need + 2:.0f} GB is needed. Free some space, or move this "
+                     "folder to a drive with more room, and start again.")
+        if not _yes_no("Download now?", True):
+            sys.exit("Nothing was downloaded.\n" + MANUAL_STEPS)
+
+    if asset:
+        odir = os.path.join(ai_dir, "ollama")
+        archive = os.path.join(ai_dir, asset)
+        if not os.path.exists(archive):
+            download(f"{OLLAMA_DOWNLOADS}/{asset}", archive, "Ollama")
+        print("  Checking the download...", flush=True)
+        try:
+            with _fetch(f"{OLLAMA_DOWNLOADS}/sha256sum.txt") as r:
+                expected = parse_sha256sums(r.read().decode("utf-8", "replace")).get(asset)
+        except (urllib.error.URLError, OSError):
+            expected = None
+        if not expected:
+            sys.exit("Couldn't get Ollama's checksums to check the download. Check the internet connection and start again.")
+        if sha256_of(archive) != expected:
+            os.remove(archive)  # damaged, or a newer Ollama came out meanwhile: the next start downloads it again
+            sys.exit("The Ollama download didn't check out (it may have been damaged on the way). Start again to download it again.")
+        print("  Unpacking Ollama...", flush=True)
+        extract(archive, odir)
+        os.remove(archive)
+        binary = find_ollama_binary(odir)
+        if not binary:
+            sys.exit(f"Couldn't find the ollama program in {odir}.")
+        if os.name != "nt":
+            os.chmod(binary, os.stat(binary).st_mode | 0o111)
+
+    PRIVATE = PrivateOllama(binary, ai_dir)
+    atexit.register(PRIVATE.stop)
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, lambda *_: (PRIVATE.stop(), os._exit(129)))  # terminal window closed
+    print(f"Starting Ollama from {ai_dir}...", flush=True)
+    PRIVATE.start()
+    if model_needed:
+        pull_model(PRIVATE.url, wanted)
+    _remember_ai_dir(ai_dir)
+    args.model = wanted
+    args.choose_model = False
+    return PRIVATE.url
 
 
 class Export:
@@ -344,6 +783,7 @@ def main(interactive: bool) -> None:
     p.add_argument("--out", default=None, help="results file (default results.jsonl in the export folder)")
     p.add_argument("--allow-remote", action="store_true", help="allow a model server that isn't on this machine or your home network")
     args = p.parse_args()
+    own_url = bool(args.url)
     args.url = args.url or ("http://localhost:11434" if args.api == "ollama" else "http://localhost:1234/v1")
 
     if not is_local(args.url) and not args.allow_remote:
@@ -356,6 +796,8 @@ def main(interactive: bool) -> None:
     if args.ask_again:
         settings.pop("redo_phone", None)
         settings.pop("redo_other", None)
+    if args.api == "ollama" and not own_url:
+        args.url = prepare_ollama(export.folder, args, settings, interactive)
     if args.api == "ollama":
         names = ollama_models(args.url)
         if args.model:
@@ -490,13 +932,17 @@ def main(interactive: bool) -> None:
                 if stop.is_set():
                     return
                 time.sleep(0.5)
+            if PRIVATE is not None and not PRIVATE.alive():
+                print("  Starting Ollama again...", flush=True)
+                PRIVATE.restart()
             if server_up():
                 down = False
                 print("  Ollama is back; continuing.", flush=True)
                 return
             if time.time() - since > wait_limit:
                 waited = f"{wait_limit / 60:.0f} min" if wait_limit >= 60 else f"{wait_limit:.0f} s"
-                request_pause(f"Ollama didn't come back within {waited}; open Ollama, then start this again")
+                request_pause(f"Ollama didn't come back within {waited}; "
+                              + ("start this again" if PRIVATE is not None else "open Ollama, then start this again"))
                 return
 
     with open(out_path, "a", encoding="utf-8") as out, ThreadPoolExecutor(max_workers=workers) as pool:
@@ -526,8 +972,10 @@ def main(interactive: bool) -> None:
                         outages += 1
                         more = (" It has stopped more than once: the model is probably too big for this PC's memory; "
                                 "start again with --choose-model and pick gemma3:4b.") if outages > 1 else ""
+                        reopen = ("It's being started again by itself." if PRIVATE is not None
+                                  else "Open Ollama again if it's closed.")
                         print("\n  Ollama stopped responding (it may have run out of memory, or been closed). "
-                              f"Waiting for it to come back; open Ollama again if it's closed. {pause_hint} instead.{more}",
+                              f"Waiting for it to come back. {reopen} {pause_hint} instead.{more}",
                               flush=True)
                     continue
                 except Exception as e:  # anything else about one sticker shouldn't stop the run
