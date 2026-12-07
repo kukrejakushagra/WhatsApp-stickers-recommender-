@@ -515,6 +515,7 @@ class PrivateOllama:
         if self.alive() or self.restarts >= 3:
             return False
         self.restarts += 1
+        self._stop_group()  # a model runner the crashed server left behind would keep holding memory
         self.proc = None
         try:
             self.start()
@@ -529,6 +530,25 @@ class PrivateOllama:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        self._stop_group()
+
+    def _stop_group(self) -> None:
+        """Mac/Linux: also end the model runner (llama-server) the server started, even if the server died.
+        It shares the server's own process group. (On Windows the job object does this.)"""
+        if os.name == "nt" or self.proc is None or not hasattr(os, "killpg"):
+            return
+        for sig, wait_s in ((signal.SIGTERM, 5), (signal.SIGKILL, 0)):
+            try:
+                os.killpg(self.proc.pid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                return  # nothing left in the group
+            deadline = time.time() + wait_s
+            while time.time() < deadline:
+                try:
+                    os.killpg(self.proc.pid, 0)
+                except (ProcessLookupError, OSError):
+                    return
+                time.sleep(0.2)
 
 
 def _remembered_ai_dir() -> str:
@@ -781,6 +801,10 @@ def main(interactive: bool) -> None:
                    help="pc (default): a detailed look-first prompt for bigger models; app: the phone's shorter prompt")
     p.add_argument("--timeout", type=float, default=300, help="seconds to wait for one reply")
     p.add_argument("--out", default=None, help="results file (default results.jsonl in the export folder)")
+    p.add_argument("--cleanup-when-done", action="store_true",
+                   help="when every sticker is done, delete the Ollama and model downloaded into this folder (results stay)")
+    p.add_argument("--shutdown-when-done", action="store_true",
+                   help="when every sticker is done, shut down this computer (after a 60-second warning you can cancel)")
     p.add_argument("--allow-remote", action="store_true", help="allow a model server that isn't on this machine or your home network")
     args = p.parse_args()
     own_url = bool(args.url)
@@ -840,10 +864,14 @@ def main(interactive: bool) -> None:
         print(f"All {total:,} chosen stickers are described. Copy results.jsonl from this folder to your phone and import it.")
         return
     pause_hint = "Press Enter to pause" if interactive else "Press Ctrl+C to pause"
+    cleanup, shutdown = when_done_choices(args, interactive)
     if earlier:
         print(f"{earlier:,} already done from earlier runs; {len(todo):,} to go, with {args.model}. {pause_hint}.")
     else:
         print(f"{total:,} stickers to describe with {args.model}. {pause_hint} any time.")
+    if cleanup or shutdown:
+        plan = ", then ".join(x for x in ("delete the AI model" if cleanup else "", "shut down" if shutdown else "") if x)
+        print(f"When every sticker is done: {plan}. (Not if you pause.)")
 
     ask = ask_ollama if args.api == "ollama" else ask_openai
     started = time.time()
@@ -1022,6 +1050,124 @@ def main(interactive: bool) -> None:
           + (f", {failed} couldn't be read (start again to retry them)." if failed else "."))
     print("Copy results.jsonl from this folder to your phone, then in AI Sticker Search open "
           "Settings › Faster: describe on a PC › Import results.")
+    if cleanup:
+        delete_ai_model()
+    if shutdown:
+        shut_down_soon()
+
+
+# ---------------- When it's done: clean up, shut down ----------------
+
+SHUTTING_DOWN = False
+
+
+def _size_of(path: str) -> int:
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _model_parts(ai_dir: str) -> list:
+    """What "delete the AI model" removes: exactly these, inside the AI model folder. Never Python or results."""
+    parts = [os.path.join(ai_dir, n) for n in ("ollama", "models", "home", "ollama.log")]
+    try:
+        parts += [os.path.join(ai_dir, n) for n in os.listdir(ai_dir) if n.startswith("ollama-") and
+                  (n.endswith(".part") or n.endswith(".zip") or n.endswith(".tgz") or n.endswith(".zst"))]
+    except OSError:
+        pass
+    return [p for p in parts if os.path.exists(p)]
+
+
+def when_done_choices(args, interactive: bool):
+    """Asked once, before the long run (people walk away): clean up and/or shut down when it's all done."""
+    cleanup, shutdown = args.cleanup_when_done, args.shutdown_when_done
+    if cleanup and PRIVATE is None:
+        print("(--cleanup-when-done only removes an AI model downloaded into this folder; "
+              "this run uses an Ollama installed on the computer, so nothing will be deleted.)")
+        cleanup = False
+    if not interactive:
+        return cleanup, shutdown
+    if PRIVATE is not None and not cleanup:
+        size = sum(_size_of(p) if os.path.isdir(p) else os.path.getsize(p) for p in _model_parts(PRIVATE.ai_dir))
+        cleanup = _yes_no(f"When it's all done, delete Ollama and the model from \"{PRIVATE.ai_dir}\" to free about "
+                          f"{size / 1e9:.1f} GB? Your results stay. (You'd download them again to describe more.)", False)
+    if not shutdown:
+        shutdown = _yes_no("When it's all done, shut down this computer? (You get 60 seconds to cancel.)", False)
+    return cleanup, shutdown
+
+
+def delete_ai_model() -> None:
+    if PRIVATE is None:
+        return
+    PRIVATE.stop()
+    ai_dir = PRIVATE.ai_dir
+    freed = 0
+    for p in _model_parts(ai_dir):
+        try:
+            if os.path.isdir(p) and not os.path.islink(p):
+                size = _size_of(p)
+                shutil.rmtree(p)
+            else:
+                size = os.path.getsize(p)
+                os.remove(p)
+            freed += size
+        except OSError as e:
+            print(f"  Couldn't delete {p}: {e}")
+    if os.path.normcase(os.path.abspath(_remembered_ai_dir() or "")) == os.path.normcase(os.path.abspath(ai_dir)):
+        try:
+            os.remove(REMEMBER)
+        except OSError:
+            pass
+    print(f"\nDeleted Ollama and the model: {freed / 1e9:.1f} GB freed. results.jsonl is still in this folder.")
+    py = os.path.join(ai_dir, "python")
+    if os.path.isdir(py):
+        print(f"  The private Python ({_size_of(py) / 1e6:,.0f} MB) is still in {py}, because it's running "
+              "this; delete the \"AI model\" folder after this window closes if you like.")
+
+
+def shut_down_soon() -> None:
+    """Shuts the computer down after a countdown that Enter or Ctrl+C cancels."""
+    global SHUTTING_DOWN
+    seconds = int(os.environ.get("STICKER_SEARCH_SHUTDOWN_SECONDS", "60"))
+    cancel = threading.Event()
+    if KEYS is not None:
+        KEYS.on_line = cancel.set
+    try:
+        signal.signal(signal.SIGINT, lambda *_: cancel.set())
+    except ValueError:
+        pass
+    how = "Press Enter or Ctrl+C" if KEYS is not None else "Press Ctrl+C"
+    for left in range(seconds, 0, -1):
+        print(f"\r  Shutting down this computer in {left:2d} s. {how} to cancel.   ", end="", flush=True)
+        if cancel.wait(1):
+            print("\n  Shutdown cancelled.")
+            return
+    print()
+    system = platform.system()
+    if system == "Windows":
+        commands = [["shutdown", "/s", "/t", "0"]]
+    elif system == "Darwin":
+        commands = [["osascript", "-e", 'tell application "System Events" to shut down']]
+    else:
+        commands = [["systemctl", "poweroff"], ["loginctl", "poweroff"]]
+    for cmd in commands:
+        if os.environ.get("STICKER_SEARCH_SHUTDOWN_DRYRUN"):
+            print("  (test) would run: " + " ".join(cmd))
+            SHUTTING_DOWN = True
+            return
+        try:
+            if subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=60).returncode == 0:
+                SHUTTING_DOWN = True
+                print("  Shutting down.")
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    print("  This computer didn't allow shutting down from here; shut it down yourself when you like.")
 
 
 class ServerDown(Exception):
@@ -1109,7 +1255,7 @@ def run() -> None:
     except Exception as e:  # show the problem instead of a window that vanishes
         print(f"\nSomething went wrong: {e.__class__.__name__}: {e}", file=sys.stderr)
         code = 1
-    if keep_open:
+    if keep_open and not SHUTTING_DOWN:
         print("\nPress Enter to close this window.", flush=True)
         if KEYS is not None:
             KEYS.closing.set()

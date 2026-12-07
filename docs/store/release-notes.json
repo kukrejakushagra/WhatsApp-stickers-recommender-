@@ -50,5 +50,9 @@
   "56": {
     "en-GB": "• Describe on a PC is now one double-click: the first time, the starter asks, then downloads Python (if needed), Ollama and the AI model into its own folder by itself. Nothing is installed anywhere else\n• A model you downloaded before is reused when you export again",
     "hi-IN": "• PC पर विवरण अब एक डबल-क्लिक में: पहली बार स्टार्टर पूछकर, ज़रूरत हो तो Python, Ollama और AI मॉडल अपने ही फ़ोल्डर में खुद डाउनलोड करता है। कहीं और कुछ इंस्टॉल नहीं होता\n• दोबारा एक्सपोर्ट करने पर पहले डाउनलोड किया मॉडल फिर से इस्तेमाल होता है"
+  },
+  "57": {
+    "en-GB": "• Describe on a PC: before it starts, it can offer to delete Ollama and the model when it's finished, and to shut the computer down afterwards (with 60 seconds to cancel). Both are off unless you say yes\n• If the PC's AI crashes, nothing it started is left running",
+    "hi-IN": "• PC पर विवरण: शुरू होने से पहले यह पूछ सकता है कि काम पूरा होने पर Ollama और मॉडल हटा दें, और फिर कंप्यूटर बंद कर दें (रद्द करने के लिए 60 सेकंड)। आप हाँ न कहें तो दोनों बंद रहते हैं\n• PC का AI क्रैश हो जाए तो उसका शुरू किया कुछ भी चलता नहीं रह जाता"
   }
 }
