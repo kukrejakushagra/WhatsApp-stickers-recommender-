@@ -207,7 +207,7 @@ fun MainScreen(vm: MainViewModel, openAllFilesSettings: () -> Unit) {
             toggleSelected = vm::toggleSelected,
             selectTop = vm::selectTop,
             createPacks = { name -> vm.createPacksFromSelection(name) { intent -> addPack.launch(intent) } },
-            addToPack = vm::addToPack,
+            addToPack = { s, pack, name -> vm.addToPack(s, pack, name) { intent -> addPack.launch(intent) } },
             addPackToWhatsApp = { pack -> vm.addPackToWhatsApp(pack) { intent -> addPack.launch(intent) } },
             removeFromPack = vm::removeFromPack,
             deletePack = vm::deletePack,

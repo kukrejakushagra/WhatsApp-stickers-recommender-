@@ -58,6 +58,20 @@ object StickerPacks {
     /** Built-in packs first, then the user's packs, newest first. */
     fun all(ctx: Context): List<Pack> = Pack.builtIns + custom(ctx)
 
+    /**
+     * The pack "Add to pack" uses in one tap: the user's pack of this kind they added to last, or
+     * else their newest one. Null when they have none yet (the menu then opens instead).
+     */
+    fun defaultPack(ctx: Context, animated: Boolean): Pack? {
+        val mine = custom(ctx).filter { it.animated == animated }
+        val id = prefs(ctx).getString(if (animated) "default_animated" else "default_static", null)
+        return mine.firstOrNull { it.id == id } ?: mine.firstOrNull()
+    }
+
+    fun setDefaultPack(ctx: Context, pack: Pack) {
+        if (pack.custom) prefs(ctx).edit().putString(if (pack.animated) "default_animated" else "default_static", pack.id).apply()
+    }
+
     fun custom(ctx: Context): List<Pack> = runCatching {
         val a = JSONArray(prefs(ctx).getString(CUSTOM, "[]"))
         (0 until a.length()).map { a.getJSONObject(it).let { o -> Pack(o.getString("id"), o.getString("title"), o.getBoolean("animated"), true) } }

@@ -32,6 +32,20 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import app.stickersearch.ui.kds.theme.Kds
+import app.stickersearch.ui.kds.theme.KdsRadius
 import app.stickersearch.R
 import app.stickersearch.data.StickerRow
 import app.stickersearch.share.StickerPacks
@@ -46,8 +60,6 @@ import app.stickersearch.ui.kds.KdsIcon
 import app.stickersearch.ui.kds.KdsSheet
 import app.stickersearch.ui.kds.KdsTextField
 import app.stickersearch.ui.kds.glass
-import app.stickersearch.ui.kds.theme.Kds
-import app.stickersearch.ui.kds.theme.KdsRadius
 
 /** Both WhatsApp apps are installed: which one should stickers go to? Asked once, remembered. */
 @Composable
@@ -93,57 +105,6 @@ internal fun NameDialog(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 KdsButton("Cancel", onDismiss, variant = ButtonVariant.OUTLINE)
                 KdsButton(confirmLabel, { onConfirm(name) }, variant = ButtonVariant.BRAND, enabled = name.isNotBlank())
-            }
-        }
-    }
-}
-
-/** Pick one of the user's packs (of the same kind) for a sticker, or start a new one. */
-@Composable
-internal fun AddToPackDialog(sticker: StickerRow, state: UiState, defaultName: String, actions: AppActions, onDismiss: () -> Unit) {
-    var creating by remember { mutableStateOf(false) }
-    val mine = state.packs.filter { it.pack.custom && it.pack.animated == sticker.isAnimated }
-    if (creating || mine.isEmpty()) {
-        NameDialog(
-            title = "New pack",
-            description = "A ${if (sticker.isAnimated) "pack of animated stickers" else "sticker pack"} you can add to WhatsApp once it has 3 or more stickers (30 at most).",
-            initial = defaultName, confirmLabel = "Create and add",
-            onConfirm = { actions.addToPack(sticker, null, it); onDismiss() }, onDismiss = onDismiss,
-        )
-        return
-    }
-    val shape = RoundedCornerShape(KdsRadius.xl)
-    Dialog(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.widthIn(max = 360.dp).shadow(24.dp, shape).glass(Glass.FLOATING, shape)
-                .border(1.dp, Kds.colors.border, shape).padding(vertical = 16.dp),
-        ) {
-            Text("Add to a pack", style = Kds.type.titleSm, color = Kds.colors.foreground, modifier = Modifier.padding(horizontal = 20.dp))
-            Text(if (sticker.isAnimated) "Your animated packs" else "Your packs", style = Kds.type.caption,
-                color = Kds.colors.mutedForeground, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                mine.forEach { info ->
-                    val inIt = sticker.sha256 in info.stickers
-                    Row(
-                        Modifier.fillMaxWidth().clickable(enabled = !inIt) { actions.addToPack(sticker, info.pack, null); onDismiss() }
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        KdsIcon(R.drawable.ic_kds_folder, 18.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text(info.pack.title, style = Kds.type.bodyStrong, color = Kds.colors.foreground)
-                            Text("${info.count} of ${StickerPacks.MAX}", style = Kds.type.caption, color = Kds.colors.mutedForeground)
-                        }
-                        when {
-                            inIt -> KdsBadge("Added", BadgeTone.SOFT)
-                            info.count >= StickerPacks.MAX -> KdsBadge("Full", BadgeTone.SECONDARY)
-                        }
-                    }
-                }
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                KdsButton("Cancel", onDismiss, variant = ButtonVariant.GHOST)
-                KdsButton("New pack", { creating = true }, variant = ButtonVariant.OUTLINE, icon = R.drawable.ic_kds_folder)
             }
         }
     }
@@ -232,3 +193,101 @@ internal fun SelectionBar(count: Int, topLabel: String = "Top 30", onTop: () -> 
     }
 }
 
+
+/**
+ * "Add to pack" as a split button: the main part adds to the last pack used (one tap, and the pack
+ * goes into WhatsApp); the arrow opens a menu of the user's packs and "New pack". With no pack yet,
+ * the main part opens the menu too. [showLabel] false gives the icon-only form for short screens.
+ */
+@Composable
+internal fun AddToPackButton(
+    sticker: StickerRow, state: UiState, defaultName: String, actions: AppActions,
+    modifier: Modifier = Modifier, size: ButtonSize = ButtonSize.LG, showLabel: Boolean = true, enabled: Boolean = true,
+) {
+    var open by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    val mine = state.packs.filter { it.pack.custom && it.pack.animated == sticker.isAnimated }
+    val default = mine.firstOrNull { it.pack.id == state.defaultPacks[sticker.isAnimated] }
+    val fg = Kds.colors.foreground
+    Box(modifier) {
+        Row(
+            Modifier.height(size.height).alpha(if (enabled) 1f else 0.5f).clip(CircleShape).glass(Glass.CONTROL, CircleShape),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.then(if (showLabel) Modifier.weight(1f, fill = false) else Modifier).height(size.height)
+                    .clickable(enabled = enabled, role = Role.Button) {
+                        if (default != null && sticker.sha256 !in default.stickers) actions.addToPack(sticker, default.pack, null) else open = true
+                    }
+                    .semantics { contentDescription = default?.let { "Add to ${it.pack.title}" } ?: "Add to a pack" }
+                    .padding(start = size.hPad, end = if (showLabel) 10.dp else 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val inDefault = default != null && sticker.sha256 in default.stickers
+                KdsIcon(if (inDefault) R.drawable.ic_kds_check else R.drawable.ic_kds_folder, size.icon, fg)
+                if (showLabel) {
+                    Text(
+                        when {
+                            default == null -> "Add to pack"
+                            inDefault -> "In ${default.pack.title}"
+                            else -> "Add to ${default.pack.title}"
+                        },
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = fg,
+                        style = Kds.type.bodyStrong.merge(TextStyle(fontSize = size.fontSize.sp)),
+                    )
+                }
+            }
+            Box(Modifier.width(1.dp).height(size.height / 2).background(Kds.colors.border))
+            Box(
+                Modifier.height(size.height).clickable(enabled = enabled, role = Role.Button) { open = true }
+                    .semantics { contentDescription = "Choose a pack" }.padding(start = 8.dp, end = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) { KdsIcon(R.drawable.ic_kds_chev_d, size.icon, fg) }
+        }
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false },
+            shape = RoundedCornerShape(KdsRadius.xl), containerColor = Kds.colors.background,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kds.colors.border), shadowElevation = 12.dp,
+            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
+        ) {
+            Text(if (sticker.isAnimated) "Add to an animated pack in WhatsApp" else "Add to a pack in WhatsApp",
+                style = Kds.type.caption, color = Kds.colors.mutedForeground, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+            mine.forEach { info ->
+                val inIt = sticker.sha256 in info.stickers
+                val full = info.count >= StickerPacks.MAX
+                DropdownMenuItem(
+                    enabled = !inIt && !full,
+                    onClick = { open = false; actions.addToPack(sticker, info.pack, null) },
+                    leadingIcon = { KdsIcon(R.drawable.ic_kds_folder, 18.dp, fg) },
+                    text = {
+                        Column {
+                            Text(info.pack.title, style = Kds.type.bodyStrong, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${info.count} of ${StickerPacks.MAX} · " + if (info.added) "in WhatsApp" else "not in WhatsApp yet",
+                                style = Kds.type.caption, color = Kds.colors.mutedForeground)
+                        }
+                    },
+                    trailingIcon = when {
+                        inIt -> ({ KdsBadge("Added", BadgeTone.SOFT) })
+                        full -> ({ KdsBadge("Full", BadgeTone.SECONDARY) })
+                        else -> null
+                    },
+                )
+            }
+            if (mine.isNotEmpty()) HorizontalDivider(color = Kds.colors.border, modifier = Modifier.padding(vertical = 4.dp))
+            DropdownMenuItem(
+                onClick = { open = false; naming = true },
+                leadingIcon = { KdsIcon(R.drawable.ic_kds_folder, 18.dp, fg) },
+                text = { Text("New pack…", style = Kds.type.bodyStrong, color = fg) },
+            )
+        }
+    }
+    if (naming) {
+        NameDialog(
+            title = "New pack",
+            description = "A ${if (sticker.isAnimated) "pack of animated stickers" else "sticker pack"} for WhatsApp. " +
+                "It goes into WhatsApp once it has ${StickerPacks.MIN} stickers (${StickerPacks.MAX} at most).",
+            initial = defaultName, confirmLabel = "Create and add",
+            onConfirm = { actions.addToPack(sticker, null, it); naming = false }, onDismiss = { naming = false },
+        )
+    }
+}

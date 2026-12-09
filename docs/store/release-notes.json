@@ -54,5 +54,9 @@
   "57": {
     "en-GB": "• Describe on a PC: before it starts, it can offer to delete Ollama and the model when it's finished, and to shut the computer down afterwards (with 60 seconds to cancel). Both are off unless you say yes\n• If the PC's AI crashes, nothing it started is left running",
     "hi-IN": "• PC पर विवरण: शुरू होने से पहले यह पूछ सकता है कि काम पूरा होने पर Ollama और मॉडल हटा दें, और फिर कंप्यूटर बंद कर दें (रद्द करने के लिए 60 सेकंड)। आप हाँ न कहें तो दोनों बंद रहते हैं\n• PC का AI क्रैश हो जाए तो उसका शुरू किया कुछ भी चलता नहीं रह जाता"
+  },
+  "58": {
+    "en-GB": "• Two main buttons on every sticker: Send in WhatsApp, and Add to pack, which puts it in your WhatsApp pack in one tap\n• The arrow next to Add to pack lists your packs, or makes a new one\n• Adding to a pack now puts the pack in WhatsApp too, no extra steps",
+    "hi-IN": "• हर स्टिकर पर दो मुख्य बटन: WhatsApp में भेजें, और पैक में जोड़ें, जो एक टैप में उसे आपके WhatsApp पैक में डाल देता है\n• पैक में जोड़ें के पास वाला तीर आपके पैक दिखाता है, या नया पैक बनाता है\n• पैक में जोड़ने पर पैक अब WhatsApp में भी पहुँच जाता है, कोई अतिरिक्त कदम नहीं"
   }
 }
