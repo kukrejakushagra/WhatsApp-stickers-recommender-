@@ -126,10 +126,8 @@ internal fun StickerSheet(
     onDismiss: () -> Unit,
 ) {
     val message = state.message
-    var choosingPack by remember { mutableStateOf(false) }
-    if (choosingPack) {
-        AddToPackDialog(s, state, state.search.query.trim().ifBlank { "My stickers" }, actions) { choosingPack = false }
-    }
+    val packName = state.search.query.trim().ifBlank { "My stickers" }
+    val packable = s.primaryUri != null && !s.isLottie()
     var reload by remember { mutableIntStateOf(0) }
     // Switching to a related sticker keeps the previous details until the new ones arrive, so the
     // page doesn't collapse and its scroll position stays where it was.
@@ -172,8 +170,8 @@ internal fun StickerSheet(
                         KdsButton(if (state.sendingId == s.id) "Preparing" else "Send in WhatsApp", { actions.sendViaWhatsApp(s) },
                             modifier = Modifier.weight(1f), loading = state.sendingId == s.id,
                             icon = R.drawable.ic_kds_send, enabled = s.primaryUri != null && !s.isLottie())
-                        if (s.primaryUri != null && !s.isLottie()) {
-                            app.stickersearch.ui.kds.KdsIconButton(R.drawable.ic_kds_folder, "Add to pack", { choosingPack = true })
+                        if (packable) {
+                            AddToPackButton(s, state, packName, actions, size = ButtonSize.SM, showLabel = false)
                         }
                         if (s.primaryUri != null) {
                             app.stickersearch.ui.kds.KdsIconButton(R.drawable.ic_kds_share, "Share as photo", { actions.send(s, StickerSharer.Mode.SYSTEM_SHEET) })
@@ -181,15 +179,16 @@ internal fun StickerSheet(
                     }
                     return@StickerFrameFooter
                 }
-                KdsButton(if (state.sendingId == s.id) "Preparing for WhatsApp" else "Send in WhatsApp", { actions.sendViaWhatsApp(s) },
-                    size = ButtonSize.LG, block = true, loading = state.sendingId == s.id,
-                    icon = R.drawable.ic_kds_send, enabled = s.primaryUri != null && !s.isLottie())
+                // The two main actions side by side: send now, or keep it in one of your WhatsApp packs.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KdsButton("Add to pack", { choosingPack = true }, variant = ButtonVariant.OUTLINE, modifier = Modifier.weight(1f),
-                        icon = R.drawable.ic_kds_folder, enabled = s.primaryUri != null && !s.isLottie())
-                    KdsButton("Share as photo", { actions.send(s, StickerSharer.Mode.SYSTEM_SHEET) },
-                        variant = ButtonVariant.GHOST, modifier = Modifier.weight(1f), icon = R.drawable.ic_kds_share, enabled = s.primaryUri != null)
+                    KdsButton(if (state.sendingId == s.id) "Preparing" else "Send in WhatsApp", { actions.sendViaWhatsApp(s) },
+                        size = ButtonSize.LG, modifier = Modifier.weight(1f), loading = state.sendingId == s.id,
+                        icon = R.drawable.ic_kds_send, enabled = packable)
+                    AddToPackButton(s, state, packName, actions, modifier = Modifier.weight(1f), enabled = packable)
                 }
+                KdsButton("Share as photo", { actions.send(s, StickerSharer.Mode.SYSTEM_SHEET) },
+                    variant = ButtonVariant.GHOST, size = ButtonSize.SM, icon = R.drawable.ic_kds_share,
+                    enabled = s.primaryUri != null, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         },
     ) {
