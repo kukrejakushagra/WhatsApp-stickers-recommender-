@@ -236,6 +236,9 @@ data class StickerDetails(
     val story: List<StickerRow> = emptyList(),
     val looks: List<StickerRow> = emptyList(),
     val topics: List<Pair<String, List<StickerRow>>> = emptyList(),
+    /** Data in the file beyond the picture (e.g. a sound), and the content URI it was found in. */
+    val extras: List<app.stickersearch.media.WebpInspect.Extra> = emptyList(),
+    val extrasFile: String? = null,
 )
 
 fun StickerRow.isLottieRow() = format == StickerFormat.LOTTIE_WAS.name
@@ -279,6 +282,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val addQueue = ArrayDeque<StickerPacks.Pack>()
     private var queuedAsk: ((Intent) -> Unit)? = null
     @Volatile private var graph = app.stickersearch.graph.StickerGraph(emptyList())
+
+    private var player: android.media.MediaPlayer? = null
 
     init {
         Sync.schedule(application)
@@ -427,13 +432,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             annotation = repo.effective(id), model = repo.model(id), corrected = db.ai().correction(id) != null,
             confidence = s?.confidence ?: 0f,
         ).let { d ->
+            val file = _state.value.stickers.firstOrNull { it.id == id }?.primaryUri
+            val extras = file?.let { u ->
+                runCatching { ctx.contentResolver.openInputStream(Uri.parse(u))?.use { app.stickersearch.media.WebpInspect.extras(it.readBytes()) } }.getOrNull()
+            }.orEmpty()
             val rel = graph.related(id)
             val byId = _state.value.stickers.associateBy { it.id }
             d.copy(
                 story = rel.story.mapNotNull { byId[it] },
                 looks = rel.looks.mapNotNull { byId[it] },
                 topics = rel.topics.map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() },
+                extras = extras, extrasFile = file,
             )
+        }
+    }
+
+    /** Plays a sound found inside a sticker file (WhatsApp plays sound stickers three times). */
+    fun playSound(uri: String, extra: app.stickersearch.media.WebpInspect.Extra) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val out = runCatching {
+                val bytes = ctx.contentResolver.openInputStream(Uri.parse(uri))!!.use { it.readBytes() }
+                java.io.File(ctx.cacheDir, "sticker-sound.${app.stickersearch.media.WebpInspect.extension(extra.kind)}").apply {
+                    writeBytes(bytes.copyOfRange(extra.offset, (extra.offset + extra.size).coerceAtMost(bytes.size)))
+                }
+            }.getOrNull() ?: return@launch toast("Couldn't read this sticker's sound.")
+            withContext(Dispatchers.Main) {
+                player?.release()
+                var plays = 0
+                player = runCatching {
+                    android.media.MediaPlayer().apply {
+                        setDataSource(out.path)
+                        setOnCompletionListener { mp -> if (++plays < 3) mp.start() else { mp.release(); if (player === mp) player = null } }
+                        prepare()
+                        start()
+                    }
+                }.getOrElse { player = null; toast("This phone can't play this sticker's sound (${extra.kind ?: "unknown format"})."); null }
+            }
         }
     }
 
@@ -1471,6 +1505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun toast(msg: String) = _state.update { it.copy(message = msg) }
 
     override fun onCleared() {
+        player?.release()
         engine.close()
     }
 }
