@@ -63,6 +63,7 @@ data class AppActions(
     val messageShown: () -> Unit = {},
     val reportJson: suspend () -> String = { "{}" },
     val details: suspend (Long) -> StickerDetails = { StickerDetails(emptyList(), emptyList()) },
+    val playSound: (String, app.stickersearch.media.WebpInspect.Extra) -> Unit = { _, _ -> },
     val importModels: () -> Unit = {},
     /** Import one file from that model's row. */
     val importModel: (ModelKind) -> Unit = {},
@@ -178,6 +179,7 @@ fun MainScreen(vm: MainViewModel, openAllFilesSettings: () -> Unit) {
             messageShown = vm::consumeMessage,
             reportJson = vm::reportJson,
             details = vm::details,
+            playSound = vm::playSound,
             importModels = { modelPicker.launch(arrayOf("*/*")) },
             importModel = { kind -> expected[0] = kind; singleModelPicker.launch(arrayOf("*/*")) },
             openUrl = { url ->

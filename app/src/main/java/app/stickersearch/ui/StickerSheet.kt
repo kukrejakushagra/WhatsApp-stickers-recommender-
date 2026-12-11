@@ -197,6 +197,15 @@ internal fun StickerSheet(
             return@StickerFrame
         }
         if (compact) { preview(); Spacer(Modifier.height(12.dp)) }
+        val sound = details?.extras?.firstOrNull { it.isAudio }
+        val soundFile = details?.extrasFile
+        if (sound != null && soundFile != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KdsBadge("Has sound", BadgeTone.SECONDARY)
+                KdsButton("Play sound", { actions.playSound(soundFile, sound) }, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+            }
+            Spacer(Modifier.height(10.dp))
+        }
         if (a != null) {
             Text(a.description, style = Kds.type.body, color = Kds.colors.foreground)
             if (a.text.isNotBlank()) {
@@ -275,6 +284,9 @@ internal fun StickerSheet(
             KdsKeyValue("Status", s.status.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() })
             s.statusError?.let { KdsKeyValue("Reason", it) }
             details?.paths?.forEach { KdsKeyValue("File", it.substringAfterLast("Media/"), mono = true) }
+            details?.extras?.forEach { e ->
+                KdsKeyValue("Extra data", "${e.kind ?: "Unknown data"} · ${"%,d".format(e.size / 1024)} KB, ${e.where}")
+            }
         } else {
             KdsButton("Show file details", { showFiles = true }, variant = ButtonVariant.GHOST, size = ButtonSize.SM)
         }

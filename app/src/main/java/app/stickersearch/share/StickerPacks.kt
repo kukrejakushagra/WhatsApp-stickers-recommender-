@@ -143,8 +143,14 @@ object StickerPacks {
         val out = File(dir(ctx, pack), "$sha.webp")
         if (out.exists()) return null
         if (pack.animated) {
-            animatedProblem(bytes)?.let { return it }
-            out.writeBytes(bytes)
+            // WhatsApp's own stickers (e.g. made from a video) are often not 512×512 or are over
+            // 500 KB; re-encode those rather than refusing them.
+            val fit = if (animatedProblem(bytes) == null) bytes else {
+                if (WebpAnim.parse(bytes) == null) return animatedProblem(bytes)
+                PackAnimator.toPackSticker(bytes) ?: return "This animated sticker couldn't be made small enough for a WhatsApp pack."
+            }
+            animatedProblem(fit)?.let { return it }
+            out.writeBytes(fit)
         } else {
             out.writeBytes(staticWebp(bytes) ?: return "This sticker couldn't be converted for WhatsApp.")
         }
@@ -153,7 +159,7 @@ object StickerPacks {
 
     /**
      * Converts [bytes] to a pack-compliant WebP (static stickers are re-encoded onto a 512×512 canvas
-     * until they fit 100 KB; animated ones must already comply) and puts it first in the built-in pack.
+     * until they fit 100 KB; animated ones are re-encoded to 512×512 and 500 KB when needed) and puts it first in the built-in pack.
      */
     fun add(ctx: Context, sha: String, bytes: ByteArray, animated: Boolean, emoji: String): Prepared {
         val pack = if (animated) Pack.ANIMATED else Pack.STATIC
