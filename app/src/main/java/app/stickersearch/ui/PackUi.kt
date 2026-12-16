@@ -161,7 +161,7 @@ internal fun SelectButton(actions: AppActions) =
 
 /** Floating glass bar while picking stickers for a pack. */
 @Composable
-internal fun SelectionBar(count: Int, topLabel: String = "Top 30", onTop: () -> Unit, onCancel: () -> Unit, onCreate: () -> Unit, modifier: Modifier) {
+internal fun SelectionBar(count: Int, onCancel: () -> Unit, onCreate: () -> Unit, modifier: Modifier) {
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(app.stickersearch.ui.kds.theme.KdsRadius.x2l)
     Column(
         modifier.fillMaxWidth().glass(Glass.FLOATING, shape, elevation = 12.dp).padding(14.dp),
@@ -170,7 +170,6 @@ internal fun SelectionBar(count: Int, topLabel: String = "Top 30", onTop: () -> 
         Text("%d of %d selected".format(count, StickerPacks.MAX),
             style = Kds.type.bodyStrong.copy(fontFeatureSettings = "tnum"), color = Kds.colors.foreground)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            KdsButton(topLabel, onTop, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
             KdsButton("Cancel", onCancel, variant = ButtonVariant.GHOST, size = ButtonSize.SM)
             Spacer(Modifier.weight(1f))
             KdsButton("Add to pack", onCreate, size = ButtonSize.SM, icon = R.drawable.ic_kds_folder, enabled = count > 0)
@@ -214,7 +213,8 @@ internal fun AddToPackButton(
 internal fun ChoosePackSheet(state: UiState, rows: List<StickerRow>, onPick: (StickerPacks.Pack) -> Unit, onNew: () -> Unit, onDismiss: () -> Unit) {
     val stat = rows.count { !it.isAnimated && !it.isLottie() }
     val anim = rows.count { it.isAnimated && !it.isLottie() }
-    val mine = state.packs.filter { it.pack.custom }
+    // The two packs Send in WhatsApp fills first, then the user's own.
+    val mine = state.packs.sortedBy { it.pack.custom }
     app.stickersearch.ui.kds.KdsSheet(
         title = "Add ${rows.size} sticker${if (rows.size == 1) "" else "s"} to a WhatsApp pack",
         subtitle = when {
@@ -227,7 +227,7 @@ internal fun ChoosePackSheet(state: UiState, rows: List<StickerRow>, onPick: (St
         KdsButton("New pack", onNew, icon = R.drawable.ic_kds_folder, block = true)
         Spacer(Modifier.height(14.dp))
         if (mine.isEmpty()) {
-            Text("You haven't made a pack yet. Make one, and it shows up here next time.", style = Kds.type.caption, color = Kds.colors.mutedForeground)
+            Text("No packs yet. Make one, and it shows up here next time.", style = Kds.type.caption, color = Kds.colors.mutedForeground)
         } else {
             Text("YOUR PACKS", style = Kds.type.overline, color = Kds.colors.mutedForeground)
             Spacer(Modifier.height(8.dp))
@@ -235,11 +235,13 @@ internal fun ChoosePackSheet(state: UiState, rows: List<StickerRow>, onPick: (St
                 {
                     val fits = if (info.pack.animated) anim else stat
                     val newOnes = rows.count { it.isAnimated == info.pack.animated && !it.isLottie() && it.sha256 !in info.stickers }
-                    val room = StickerPacks.MAX - info.count
+                    // The Send packs never fill up: they keep the latest ${StickerPacks.MAX} and let older ones go.
+                    val room = if (info.pack.custom) StickerPacks.MAX - info.count else StickerPacks.MAX
                     val usable = newOnes > 0 && room > 0
                     app.stickersearch.ui.kds.KdsSettingsRow(
                         title = info.pack.title, icon = if (info.pack.animated) R.drawable.ic_kds_play else R.drawable.ic_kds_folder,
-                        description = "${info.count} of ${StickerPacks.MAX} · ${if (info.pack.animated) "animated" else "static"} · " +
+                        description = (if (info.pack.custom) "" else "Used by Send · keeps the latest ${StickerPacks.MAX} · ") +
+                            "${info.count} of ${StickerPacks.MAX} · ${if (info.pack.animated) "animated" else "static"} · " +
                             (if (info.added) "in WhatsApp" else "not in WhatsApp yet") + " · " + when {
                                 fits == 0 -> "none of yours fit"
                                 newOnes == 0 -> "all already in it"

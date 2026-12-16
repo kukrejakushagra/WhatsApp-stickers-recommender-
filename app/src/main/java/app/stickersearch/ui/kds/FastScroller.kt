@@ -26,6 +26,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,9 +65,16 @@ fun KdsFastScroller(
         derivedStateOf { (state.firstVisibleItemIndex.toFloat() / (itemCount - 1).coerceAtLeast(1)).coerceIn(0f, 1f) }
     }
     val fraction = if (dragging) dragFraction else scrolled
-    val handleW by animateDpAsState(if (dragging) 32.dp else 26.dp, tween(KdsMotion.QUICK), label = "handleW")
-    val handleH by animateDpAsState(if (dragging) 112.dp else 96.dp, tween(KdsMotion.QUICK), label = "handleH")
-    BoxWithConstraints(modifier.fillMaxHeight().width(200.dp).padding(top = topInset, bottom = bottomInset)) {
+    // A slim handle at the edge, shown while the grid moves (and briefly after), like Android's own.
+    var recentlyMoved by remember { mutableStateOf(false) }
+    LaunchedEffect(state.isScrollInProgress, dragging) {
+        if (state.isScrollInProgress || dragging) recentlyMoved = true
+        else { kotlinx.coroutines.delay(1200); recentlyMoved = false }
+    }
+    val shown by androidx.compose.animation.core.animateFloatAsState(if (recentlyMoved) 1f else 0f, tween(KdsMotion.STANDARD), label = "shown")
+    val handleW by animateDpAsState(if (dragging) 8.dp else 5.dp, tween(KdsMotion.QUICK), label = "handleW")
+    val handleH = 44.dp
+    BoxWithConstraints(modifier.fillMaxHeight().width(160.dp).padding(top = topInset, bottom = bottomInset)) {
         val density = LocalDensity.current
         val trackPx = with(density) { (maxHeight - handleH).toPx() }.coerceAtLeast(1f)
         fun jump(f: Float) {
@@ -74,51 +83,39 @@ fun KdsFastScroller(
             scope.launch { state.scrollToItem(target) }
         }
         val y = (fraction * trackPx).roundToInt()
-        // A visible track, so the scroller is easy to find before touching it.
+        // 28dp touch strip along the edge (only while the handle shows, so it never steals taps on stickers).
         Box(
-            Modifier.align(Alignment.TopEnd).padding(end = 15.dp).fillMaxHeight().width(6.dp)
-                .background(Kds.colors.glassTrack, CircleShape),
-        )
-        // 64dp touch strip: well over the 48dp minimum, easy to catch with a thumb.
-        Box(
-            Modifier.align(Alignment.TopEnd).fillMaxHeight().width(64.dp)
-                .pointerInput(itemCount, trackPx) {
+            Modifier.align(Alignment.TopEnd).fillMaxHeight().width(28.dp)
+                .then(if (shown > 0.5f) Modifier.pointerInput(itemCount, trackPx) {
                     detectVerticalDragGestures(
                         onDragStart = { o -> dragging = true; jump((o.y - handleH.toPx() / 2) / trackPx) },
                         onDragEnd = { dragging = false },
                         onDragCancel = { dragging = false },
                         onVerticalDrag = { change, _ -> change.consume(); jump((change.position.y - handleH.toPx() / 2) / trackPx) },
                     )
-                }
+                } else Modifier)
                 .semantics { contentDescription = "Fast scroll" },
         ) {
-            Column(
-                Modifier.align(Alignment.TopEnd).offset { IntOffset(0, y) }.padding(end = 18.dp - handleW / 2) // centred on the track
+            Box(
+                Modifier.align(Alignment.TopEnd).offset { IntOffset(0, y) }.padding(end = 4.dp)
+                    .graphicsLayer { alpha = shown }
                     .width(handleW).height(handleH)
-                    .glass(if (dragging) Glass.LENS else Glass.CONTROL, CircleShape, elevation = if (dragging) 6.dp else 2.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Grip lines.
-                repeat(3) {
-                    Box(Modifier.width(handleW * 0.5f).height(3.dp)
-                        .background(if (dragging) Kds.colors.foreground else Kds.colors.mutedForeground, CircleShape))
-                }
-            }
+                    .background(if (dragging) Kds.colors.brand else Kds.colors.mutedForeground.copy(alpha = 0.7f), CircleShape),
+            )
         }
         AnimatedVisibility(
             visible = dragging,
             enter = fadeIn(tween(KdsMotion.QUICK)), exit = fadeOut(tween(KdsMotion.STANDARD)),
             // Beside the handle, vertically centred on it, clear of the thumb.
             modifier = Modifier.align(Alignment.TopEnd).offset {
-                IntOffset(-with(density) { 72.dp.roundToPx() }, y + with(density) { (handleH / 2 - 26.dp).roundToPx() })
+                IntOffset(-with(density) { 44.dp.roundToPx() }, y + with(density) { (handleH / 2 - 16.dp).roundToPx() })
             },
         ) {
             val text = label((dragFraction * (itemCount - 1)).roundToInt()) ?: "${(dragFraction * 100).roundToInt()}%"
             Text(
-                text, style = Kds.type.heading.copy(fontFeatureSettings = "tnum", fontSize = 20.sp), color = Kds.colors.background,
-                modifier = Modifier.background(Kds.colors.foreground.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                text, style = Kds.type.bodyStrong.copy(fontFeatureSettings = "tnum"), color = Kds.colors.background,
+                modifier = Modifier.background(Kds.colors.foreground.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
     }

@@ -920,11 +920,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else s.copy(selected = sel)
     }
 
-    /** Selects the top results, up to WhatsApp's 30-per-pack limit. */
-    fun selectTop(ids: List<Long>) = _state.update { s ->
-        s.copy(selecting = true, selected = (s.selected + ids).toList().take(StickerPacks.MAX).toSet())
-    }
-
     private suspend fun packItems(rows: List<StickerRow>): List<Triple<String, ByteArray, String>> {
         val out = mutableListOf<Triple<String, ByteArray, String>>()
         for (r in rows) {
@@ -950,7 +945,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val fits = rows.filter { it.isAnimated == pack.animated && !it.isLottieRow() && it.primaryUri != null }
         if (fits.isEmpty()) return toast("None of the selected stickers can go into “${pack.title}”: it's for ${if (pack.animated) "animated" else "static"} stickers only.")
         viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { StickerPacks.addMany(ctx, pack, packItems(fits)) }
+            val r = withContext(Dispatchers.IO) {
+                if (pack.custom) StickerPacks.addMany(ctx, pack, packItems(fits))
+                else {
+                    // A Send pack: newest first, the oldest drop off past ${StickerPacks.MAX}.
+                    val items = packItems(fits)
+                    val before = StickerPacks.entries(ctx, pack).map { it.sha }.toSet()
+                    val skipped = items.reversed().mapNotNull { (sha, bytes, emoji) ->
+                        (StickerPacks.add(ctx, sha, bytes, pack.animated, emoji) as? StickerPacks.Prepared.NotEligible)?.reason
+                    }
+                    StickerPacks.AddResult(items.count { it.first !in before } - skipped.size, skipped, 0)
+                }
+            }
             StickerPacks.setDefaultPack(ctx, pack)
             refreshPacks()
             val inPack = withContext(Dispatchers.IO) { StickerPacks.entries(ctx, pack).map { it.sha }.toSet() }

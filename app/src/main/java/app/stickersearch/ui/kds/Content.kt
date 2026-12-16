@@ -346,21 +346,21 @@ fun KdsMediaTile(
         ) { KdsIcon(R.drawable.ic_kds_volume, 13.dp, Color.White) }
     }
     if (!selectable && actionIcon != null && onAction != null) {
-        // 32dp visible disc inside a 44dp touch target, so it's easy to hit without covering the sticker.
+        // 26dp visible disc inside a 40dp touch target: easy to hit, covers little of the sticker.
         Box(
-            Modifier.align(Alignment.BottomEnd).size(44.dp)
+            Modifier.align(Alignment.BottomEnd).size(40.dp)
                 .clickable(role = Role.Button, onClickLabel = actionLabel, onClick = onAction)
                 .semantics { actionLabel?.let { contentDescription = it } },
             contentAlignment = Alignment.Center,
         ) {
             // White ring and shadow keep it visible on any sticker and in both themes.
             Box(
-                Modifier.size(32.dp).shadow(4.dp, CircleShape).background(c.brand, CircleShape)
-                    .border(2.dp, Color.White, CircleShape),
+                Modifier.size(26.dp).shadow(2.dp, CircleShape).background(c.brand, CircleShape)
+                    .border(1.5.dp, Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                if (actionBusy) SpinningLoader(16.dp, c.brandForeground)
-                else KdsIcon(actionIcon, 16.dp, c.brandForeground)
+                if (actionBusy) SpinningLoader(13.dp, c.brandForeground)
+                else KdsIcon(actionIcon, 13.dp, c.brandForeground)
             }
         }
     }

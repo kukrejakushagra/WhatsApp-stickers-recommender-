@@ -77,10 +77,8 @@ internal fun StickerRow.needsAttention() = status == StickerStatus.FAILED || sta
 
 internal fun tileLabel(s: StickerRow) = when {
     s.status == StickerStatus.FAILED -> "CHECK"
-    s.isLottie() -> "LOTTIE"
     s.status == StickerStatus.NEEDS_REVIEW -> "REVIEW"
-    s.isAnimated -> "ANIM"
-    else -> null
+    else -> null // animated stickers show themselves by moving; no tag needed
 }
 
 /** Decoded thumbnails, capped by bytes (not count) so a long scroll can't balloon memory and stall on GC. */

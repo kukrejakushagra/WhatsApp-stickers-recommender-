@@ -43,6 +43,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.stickersearch.R
@@ -102,10 +104,6 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     val all = state.stickers
     val counts = remember(all) { LibraryFilter.entries.associateWith { f -> all.count { f.matches(it) } } }
     val library = remember(all, filter) { all.filter { filter.matches(it) } }
-    // What "Top 30" / "First 30" picks from: what's on screen, best (or newest) first.
-    val visible = if (assist.attachments.isNotEmpty() && assist.done) assist.suggestions + assist.found
-        else if (s.query.isNotBlank()) s.results + s.related.map { it.first }
-        else library.filterNot { it.isLottie() }
     var naming by remember { mutableStateOf(false) }
     var choosing by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
@@ -146,7 +144,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     val filterChips: @Composable (Modifier) -> Unit = { m ->
         Row(verticalAlignment = Alignment.CenterVertically, modifier = m) {
             Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                Modifier.weight(1f).fadeEnd().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 LibraryFilter.entries
@@ -205,7 +203,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
         ),
         state = gridState,
         // Extra end padding while browsing keeps the fast-scroll handle off the last column.
-        contentPadding = PaddingValues(start = 16.dp, end = if (browsing) 30.dp else 16.dp, bottom = bottomRoom + if (selecting) 112.dp else 0.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomRoom + if (selecting) 112.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         // ---- Scrolls away: everything else above the stickers ----
@@ -330,8 +328,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     }
     if (selecting) {
         SelectionBar(
-            count = state.selected.size, topLabel = if (browsing) "First 30" else "Top 30",
-            onTop = { actions.selectTop(visible.map { it.id }) },
+            count = state.selected.size,
             onCancel = actions.stopSelecting,
             onCreate = { choosing = true },
             modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = bottomRoom - 8.dp),
@@ -462,3 +459,18 @@ internal enum class LibraryFilter(val label: String, val packName: String) {
 internal data class TileAnim(val enabled: Boolean, val onScreen: Set<Any>, val scrolling: Boolean) {
     companion object { val Off = TileAnim(false, emptySet(), false) }
 }
+
+/** Fades the last 24dp of a sideways-scrolling row, so chips that don't fit trail off instead of being cut. */
+private fun Modifier.fadeEnd(): Modifier = this
+    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val w = 24.dp.toPx()
+        drawRect(
+            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                listOf(androidx.compose.ui.graphics.Color.Black, androidx.compose.ui.graphics.Color.Transparent),
+                startX = size.width - w, endX = size.width,
+            ),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+        )
+    }
