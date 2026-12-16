@@ -74,5 +74,9 @@
   "62": {
     "en-GB": "• A slim scroll handle that shows only while you scroll\n• Cleaner sticker grid: smaller send button, no ANIM tags\n• Add to pack also lists the two packs Send in WhatsApp uses\n• Selection is simply up to 30 stickers; the Top 30 button is gone",
     "hi-IN": "• पतला स्क्रॉल हैंडल, जो सिर्फ़ स्क्रॉल करते समय दिखता है\n• साफ़ स्टिकर ग्रिड: छोटा भेजें बटन, ANIM टैग नहीं\n• पैक में जोड़ें में अब वे दो पैक भी दिखते हैं जिन्हें WhatsApp में भेजें इस्तेमाल करता है\n• चुनना बस 30 स्टिकर तक; Top 30 बटन हटा दिया गया"
+  },
+  "63": {
+    "en-GB": "• Fewer taps: adding to a pack that's already in WhatsApp no longer opens WhatsApp's pack screen; the stickers just appear in WhatsApp's picker\n• WhatsApp's screen still opens the first time a pack goes in, or if WhatsApp missed an update",
+    "hi-IN": "• कम टैप: जो पैक पहले से WhatsApp में है, उसमें जोड़ने पर अब WhatsApp की पैक स्क्रीन नहीं खुलती; स्टिकर सीधे WhatsApp के पिकर में आ जाते हैं\n• पैक पहली बार जोड़ते समय, या WhatsApp से कोई बदलाव छूट जाने पर, WhatsApp की स्क्रीन अब भी खुलती है"
   }
 }

@@ -945,6 +945,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val fits = rows.filter { it.isAnimated == pack.animated && !it.isLottieRow() && it.primaryUri != null }
         if (fits.isEmpty()) return toast("None of the selected stickers can go into “${pack.title}”: it's for ${if (pack.animated) "animated" else "static"} stickers only.")
         viewModelScope.launch {
+            val missedLast = StickerPacks.lastReadVersion(ctx, pack) < StickerPacks.version(ctx, pack)
             val r = withContext(Dispatchers.IO) {
                 if (pack.custom) StickerPacks.addMany(ctx, pack, packItems(fits))
                 else {
@@ -971,8 +972,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (n < StickerPacks.MIN) {
                 return@launch toast((listOf("Added ${r.added} to “${pack.title}” ($n). WhatsApp needs ${StickerPacks.MIN} before it takes the pack.") + notes).joinToString(" "))
             }
-            toast((listOf("Added ${r.added} to “${pack.title}” ($n of ${StickerPacks.MAX}). Opening it in WhatsApp…") + notes).joinToString(" "))
+            showInWhatsApp(pack, missedLast, askToAdd, (listOf("Added ${r.added} to “${pack.title}” ($n of ${StickerPacks.MAX}).") + notes).joinToString(" "))
+        }
+    }
+
+    /**
+     * WhatsApp asks the user only when a pack first goes in. After that it reads new stickers from
+     * the app by itself, so its pack screen opens only when needed: the pack isn't in WhatsApp yet,
+     * WhatsApp didn't pick up the previous change, or the user turned on "Refresh pack on every send".
+     */
+    private suspend fun showInWhatsApp(pack: StickerPacks.Pack, missedLast: Boolean, askToAdd: (Intent) -> Unit, message: String) {
+        val inWhatsApp = withContext(Dispatchers.IO) { StickerPacks.isAdded(ctx, pack) }
+        if (!inWhatsApp || missedLast || StickerPacks.alwaysRefresh(ctx)) {
+            toast("$message Opening it in WhatsApp…")
             addPackToWhatsApp(pack, askToAdd)
+        } else {
+            toast("$message It's in WhatsApp's sticker picker.")
         }
     }
 
@@ -1030,6 +1045,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (target.animated != row.isAnimated) {
                 return@launch toast("“${target.title}” is for ${if (target.animated) "animated" else "static"} stickers; WhatsApp can't mix the two.")
             }
+            val missedLast = StickerPacks.lastReadVersion(ctx, target) < StickerPacks.version(ctx, target)
             val r = withContext(Dispatchers.IO) { StickerPacks.addMany(ctx, target, packItems(listOf(row))) }
             if (r.added > 0 || r.full == 0 && r.skipped.isEmpty()) StickerPacks.setDefaultPack(ctx, target)
             refreshPacks()
@@ -1039,10 +1055,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 r.skipped.isNotEmpty() -> toast(r.skipped.first())
                 n < StickerPacks.MIN ->
                     toast("Added to “${target.title}” ($n). Add ${StickerPacks.MIN - n} more and it goes into WhatsApp: WhatsApp needs ${StickerPacks.MIN}.")
-                else -> {
-                    toast(if (r.added > 0) "Added to “${target.title}” ($n of ${StickerPacks.MAX}). Opening it in WhatsApp…" else "Already in “${target.title}”. Opening it in WhatsApp…")
-                    addPackToWhatsApp(target, askToAdd)
-                }
+                else -> showInWhatsApp(target, missedLast, askToAdd,
+                    if (r.added > 0) "Added to “${target.title}” ($n of ${StickerPacks.MAX})." else "Already in “${target.title}”.")
             }
         }
     }
