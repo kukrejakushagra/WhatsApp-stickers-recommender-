@@ -65,10 +65,10 @@ fun KdsPanel(modifier: Modifier = Modifier, padding: Boolean = true, content: @C
 
 /** Uppercase overline header over one radius-2xl glass box of rows divided by hairlines. */
 @Composable
-fun KdsSettingsGroup(label: String, rows: List<@Composable () -> Unit>, modifier: Modifier = Modifier) {
+fun KdsSettingsGroup(label: String?, rows: List<@Composable () -> Unit>, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(KdsRadius.x2l)
     Column(modifier.fillMaxWidth()) {
-        Text(
+        if (label != null) Text(
             label.uppercase(), style = Kds.type.overline, color = Kds.colors.mutedForeground,
             modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
         )

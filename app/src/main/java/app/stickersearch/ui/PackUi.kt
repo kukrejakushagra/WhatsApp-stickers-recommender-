@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -172,7 +173,7 @@ internal fun SelectionBar(count: Int, topLabel: String = "Top 30", onTop: () -> 
             KdsButton(topLabel, onTop, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
             KdsButton("Cancel", onCancel, variant = ButtonVariant.GHOST, size = ButtonSize.SM)
             Spacer(Modifier.weight(1f))
-            KdsButton("Create pack", onCreate, size = ButtonSize.SM, icon = R.drawable.ic_kds_folder, enabled = count > 0)
+            KdsButton("Add to pack", onCreate, size = ButtonSize.SM, icon = R.drawable.ic_kds_folder, enabled = count > 0)
         }
     }
 }
@@ -201,5 +202,56 @@ internal fun AddToPackButton(
             icon = if (inDefault) R.drawable.ic_kds_check else R.drawable.ic_kds_folder, enabled = enabled)
     } else {
         app.stickersearch.ui.kds.KdsIconButton(if (inDefault) R.drawable.ic_kds_check else R.drawable.ic_kds_folder, label, add)
+    }
+}
+
+/**
+ * Where the selected stickers go: one of your WhatsApp packs (only packs of the right kind, static or
+ * animated, with room), or a new pack. WhatsApp only lets an app add to packs that app made, so packs
+ * from other apps or WhatsApp's own can't be listed here.
+ */
+@Composable
+internal fun ChoosePackSheet(state: UiState, rows: List<StickerRow>, onPick: (StickerPacks.Pack) -> Unit, onNew: () -> Unit, onDismiss: () -> Unit) {
+    val stat = rows.count { !it.isAnimated && !it.isLottie() }
+    val anim = rows.count { it.isAnimated && !it.isLottie() }
+    val mine = state.packs.filter { it.pack.custom }
+    app.stickersearch.ui.kds.KdsSheet(
+        title = "Add ${rows.size} sticker${if (rows.size == 1) "" else "s"} to a WhatsApp pack",
+        subtitle = when {
+            stat > 0 && anim > 0 -> "$stat static, $anim animated. WhatsApp keeps the two in separate packs."
+            anim > 0 -> "Animated stickers go into animated packs."
+            else -> null
+        },
+        onDismiss = onDismiss,
+    ) {
+        KdsButton("New pack", onNew, icon = R.drawable.ic_kds_folder, block = true)
+        Spacer(Modifier.height(14.dp))
+        if (mine.isEmpty()) {
+            Text("You haven't made a pack yet. Make one, and it shows up here next time.", style = Kds.type.caption, color = Kds.colors.mutedForeground)
+        } else {
+            Text("YOUR PACKS", style = Kds.type.overline, color = Kds.colors.mutedForeground)
+            Spacer(Modifier.height(8.dp))
+            app.stickersearch.ui.kds.KdsSettingsGroup(null, mine.map { info ->
+                {
+                    val fits = if (info.pack.animated) anim else stat
+                    val newOnes = rows.count { it.isAnimated == info.pack.animated && !it.isLottie() && it.sha256 !in info.stickers }
+                    val room = StickerPacks.MAX - info.count
+                    val usable = newOnes > 0 && room > 0
+                    app.stickersearch.ui.kds.KdsSettingsRow(
+                        title = info.pack.title, icon = if (info.pack.animated) R.drawable.ic_kds_play else R.drawable.ic_kds_folder,
+                        description = "${info.count} of ${StickerPacks.MAX} · ${if (info.pack.animated) "animated" else "static"} · " +
+                            (if (info.added) "in WhatsApp" else "not in WhatsApp yet") + " · " + when {
+                                fits == 0 -> "none of yours fit"
+                                newOnes == 0 -> "all already in it"
+                                room <= 0 -> "full"
+                                else -> "adds ${minOf(newOnes, room)}"
+                            },
+                        onClick = if (usable) ({ onPick(info.pack) }) else null,
+                        trailing = { if (usable) app.stickersearch.ui.kds.KdsIcon(R.drawable.ic_kds_chev_r, 16.dp, Kds.colors.mutedForeground) },
+                    )
+                }
+            })
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }

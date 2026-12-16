@@ -107,6 +107,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
         else if (s.query.isNotBlank()) s.results + s.related.map { it.first }
         else library.filterNot { it.isLottie() }
     var naming by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     // The stickers in the grid, top to bottom, for drag-to-select.
     val gridOrder = when {
@@ -332,11 +333,17 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
             count = state.selected.size, topLabel = if (browsing) "First 30" else "Top 30",
             onTop = { actions.selectTop(visible.map { it.id }) },
             onCancel = actions.stopSelecting,
-            onCreate = { naming = true },
+            onCreate = { choosing = true },
             modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = bottomRoom - 8.dp),
         )
     }
     }
+    }
+    if (choosing) {
+        val byId = remember(all) { all.associateBy { it.id } }
+        ChoosePackSheet(state, state.selected.mapNotNull { byId[it] },
+            onPick = { pack -> choosing = false; actions.addSelectionToPack(pack) },
+            onNew = { choosing = false; naming = true }, onDismiss = { choosing = false })
     }
     if (naming) {
         val default = s.query.trim().ifBlank { assist.queries.firstOrNull() ?: filter.packName }.replaceFirstChar { it.uppercase() }

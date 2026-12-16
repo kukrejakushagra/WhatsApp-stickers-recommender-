@@ -938,6 +938,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Makes WhatsApp-ready packs from the selected stickers (split into static and animated, as WhatsApp
      * requires) and opens WhatsApp's "Add" screen for each in turn.
      */
+    /**
+     * Adds the selected stickers that fit [pack] (same kind, static or animated; room up to 30) to that
+     * WhatsApp pack, then opens WhatsApp's pack screen so it takes them. Stickers that don't fit stay
+     * selected, so they can go into another pack next.
+     */
+    fun addSelectionToPack(pack: StickerPacks.Pack, askToAdd: (Intent) -> Unit) {
+        val st = _state.value
+        val byId = st.stickers.associateBy { it.id }
+        val rows = st.selected.mapNotNull { byId[it] }
+        val fits = rows.filter { it.isAnimated == pack.animated && !it.isLottieRow() && it.primaryUri != null }
+        if (fits.isEmpty()) return toast("None of the selected stickers can go into “${pack.title}”: it's for ${if (pack.animated) "animated" else "static"} stickers only.")
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { StickerPacks.addMany(ctx, pack, packItems(fits)) }
+            StickerPacks.setDefaultPack(ctx, pack)
+            refreshPacks()
+            val inPack = withContext(Dispatchers.IO) { StickerPacks.entries(ctx, pack).map { it.sha }.toSet() }
+            val left = rows.filter { it.sha256 !in inPack }
+            if (left.isEmpty()) stopSelecting() else _state.update { it.copy(selected = left.map { r -> r.id }.toSet()) }
+            val n = inPack.size
+            val notes = listOfNotNull(
+                "${r.full} didn't fit: a pack holds ${StickerPacks.MAX}.".takeIf { r.full > 0 },
+                "${r.skipped.size} couldn't be converted.".takeIf { r.skipped.isNotEmpty() },
+                "${left.size} still selected for another pack.".takeIf { left.isNotEmpty() && r.full == 0 },
+            )
+            if (n < StickerPacks.MIN) {
+                return@launch toast((listOf("Added ${r.added} to “${pack.title}” ($n). WhatsApp needs ${StickerPacks.MIN} before it takes the pack.") + notes).joinToString(" "))
+            }
+            toast((listOf("Added ${r.added} to “${pack.title}” ($n of ${StickerPacks.MAX}). Opening it in WhatsApp…") + notes).joinToString(" "))
+            addPackToWhatsApp(pack, askToAdd)
+        }
+    }
+
     fun createPacksFromSelection(name: String, askToAdd: (Intent) -> Unit) {
         val st = _state.value
         val byId = st.stickers.associateBy { it.id }

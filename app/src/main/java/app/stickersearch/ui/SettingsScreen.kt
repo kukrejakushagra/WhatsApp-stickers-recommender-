@@ -66,341 +66,364 @@ internal fun SettingsScreen(state: UiState, actions: AppActions) {
     if (howTo) HowToDialog { howTo = false }
     var openPack by remember { mutableStateOf<String?>(null) }
     state.packs.firstOrNull { it.pack.id == openPack }?.let { info -> PackSheet(info, state, actions) { openPack = null } }
-    // Opened from a notification: bring the panel it's about into view.
+    // Two levels, like WhatsApp: the main list, and a page for each part of it.
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    androidx.activity.compose.BackHandler(enabled = page != null) { page = null }
+    // Opened from a notification or a button elsewhere: go to the page it's about, then bring the panel into view.
     val statusPanel = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
     val pcPanel = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    androidx.compose.runtime.LaunchedEffect(state.openSettingsAt) {
-        when (state.openSettingsAt) {
-            null -> return@LaunchedEffect
+    val modelsPanel = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val batteryPanel = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    androidx.compose.runtime.LaunchedEffect(state.openSettingsAt, page) {
+        val target = state.openSettingsAt ?: return@LaunchedEffect
+        val want = when (target) { "pc", "models" -> "ai"; "battery" -> "background"; else -> "stickers" }
+        if (page != want) { page = want; return@LaunchedEffect }
+        kotlinx.coroutines.delay(100) // let the page lay out first
+        when (target) {
             "pc" -> pcPanel.bringIntoView()
-            "models", "battery" -> return@LaunchedEffect
+            "models" -> modelsPanel.bringIntoView()
+            "battery" -> batteryPanel.bringIntoView()
             else -> statusPanel.bringIntoView()
         }
         actions.settingsOpened()
     }
     val pickedStickersOnly = p.safHeld && p.safTreeId?.endsWith("WhatsApp Stickers") == true
-    val modelsPanel = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    val batteryPanel = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-    androidx.compose.runtime.LaunchedEffect(state.openSettingsAt) {
-        if (state.openSettingsAt == "battery") { batteryPanel.bringIntoView(); actions.settingsOpened() }
-    }
-    androidx.compose.runtime.LaunchedEffect(state.openSettingsAt) {
-        if (state.openSettingsAt == "models") { modelsPanel.bringIntoView(); actions.settingsOpened() }
-    }
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    val maker = remember { app.stickersearch.device.PhoneMaker.of(android.os.Build.MANUFACTURER) }
+    val title = SETTINGS_PAGES.firstOrNull { it.id == page }?.title
+    androidx.compose.runtime.key(page) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        KdsAppBar("Settings")
+        if (title == null) KdsAppBar("Settings") else SettingsPageBar(title) { page = null }
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = BottomClearance), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-
-            // ---- 1. Finish setup (only while it isn't done) ----
-            if (!state.setupDone) {
-                app.stickersearch.ui.kds.KdsPanel {
-                    Text("Finish setup", style = Kds.type.heading, color = Kds.colors.foreground)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        listOfNotNull(
-                            "pick WhatsApp's folder".takeIf { !p.safHeld && !p.allFiles },
-                            "get the search models".takeIf { !state.models.searchModelsReady },
-                        ).joinToString(" and ").replaceFirstChar { it.uppercase() }.ifBlank { "Choose how to describe your stickers" } + ".",
-                        style = Kds.type.caption, color = Kds.colors.mutedForeground,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    KdsButton("Continue setup", actions.reopenSetup, block = true)
-                }
-            }
-
-            // ---- 2. Your stickers ----
-            Box(Modifier.bringIntoViewRequester(statusPanel)) { StatusPanel(state, actions) }
-
-            // ---- 3. Sticker access ----
-            KdsSettingsGroup("Sticker access", listOf<@Composable () -> Unit>(
-                {
-                    KdsSettingsRow(
-                        title = "WhatsApp media folder", icon = R.drawable.ic_kds_folder,
-                        description = if (p.safHeld) p.safTreeId?.substringAfter(':')?.replace("/", " › ")
-                        else if (p.safTree != null) "Access was removed. Pick the folder again."
-                        else "Pick the Media folder once. Access stays until you remove it.",
-                        onClick = if (p.safHeld) actions.pickFolder else null,
-                        trailing = {
-                            if (p.safHeld) KdsBadge("Granted", BadgeTone.SOFT)
-                            else KdsButton("Pick folder", actions.pickFolder, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
-                        },
-                    )
-                },
-            ) + (if (StickerPacks.BUSINESS_ENABLED && (p.businessTree != null || StickerPacks.WHATSAPP_BUSINESS in p.whatsApps)) listOf<@Composable () -> Unit>({
-                KdsSettingsRow(
-                    title = "WhatsApp Business folder", icon = R.drawable.ic_kds_folder,
-                    description = if (p.businessHeld) p.businessTree?.let { android.provider.DocumentsContract.getTreeDocumentId(it) }
-                            ?.substringAfter(':')?.replace("/", " › ")
-                        else "WhatsApp Business keeps its own stickers. Pick its Media folder too, and both go into one library.",
-                    onClick = if (p.businessHeld) actions.pickBusinessFolder else null,
-                    trailing = {
-                        if (p.businessHeld) KdsBadge("Granted", BadgeTone.SOFT)
-                        else KdsButton("Pick folder", actions.pickBusinessFolder, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
-                    },
-                )
-            }) else emptyList()) + (if (app.stickersearch.compat.Compat.pathFallbackAvailable) listOf<@Composable () -> Unit>({
-                    // Android 9-10 only: the storage permission as a fallback. Android 11+ uses only the picked folder.
-                    KdsSettingsRow(
-                        title = "Storage permission", icon = R.drawable.ic_kds_shield,
-                        description = "Optional. Used only when the folder isn't picked.",
-                        trailing = {
-                            if (p.allFiles) KdsBadge("Granted", BadgeTone.SOFT)
-                            else KdsButton("Allow", actions.openAllFiles, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
-                        },
-                    )
-                },
-            ) else emptyList()))
-            if (pickedStickersOnly) {
-                KdsCallout("You picked WhatsApp Stickers only, so the stickers in Backup Excluded Stickers are missed. Pick Media instead.",
-                    CalloutTone.WARNING, title = "One folder is missing")
-            }
-
-            // ---- 4. AI models, 5. Describe on a PC ----
-            Box(Modifier.bringIntoViewRequester(modelsPanel)) { ModelsGroup(state, actions) { kind -> confirm = "model:${kind.name}" } }
-            Box(Modifier.bringIntoViewRequester(pcPanel)) { PcPanel(state, actions) }
-
-            // ---- 6. WhatsApp ----
-            val quickReady = state.packs.filter { !it.pack.custom }.all { it.added }
-            KdsSettingsGroup("WhatsApp", (if (p.whatsApps.size > 1) listOf<@Composable () -> Unit>({
-                KdsSettingsRow(
-                    title = "Send with", icon = R.drawable.ic_kds_phone,
-                    description = "Both WhatsApp and WhatsApp Business are installed. Stickers go to the one chosen here.",
-                    trailing = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            KdsFilterChip("WhatsApp", p.sendWith == StickerPacks.WHATSAPP, { actions.setSendWith(StickerPacks.WHATSAPP) })
-                            KdsFilterChip("Business", p.sendWith == StickerPacks.WHATSAPP_BUSINESS, { actions.setSendWith(StickerPacks.WHATSAPP_BUSINESS) })
-                        }
-                    },
-                )
-            }) else emptyList()) + listOf<@Composable () -> Unit>({
-                KdsSettingsRow(
-                    title = "Quick send", icon = R.drawable.ic_kds_phone,
-                    description = if (quickReady) "Set up. Send in WhatsApp goes straight back to your chat."
-                        else "Add both AI Sticker Search packs to WhatsApp once, so Send in WhatsApp never stops at WhatsApp's Add screen.",
-                    onClick = if (quickReady) null else actions.setUpQuickSend,
-                    trailing = { if (quickReady) KdsBadge("Ready", BadgeTone.SOFT) else KdsButton("Set up", actions.setUpQuickSend, size = ButtonSize.SM) },
-                )
-            }, {
-                KdsSettingsRow(
-                    title = "Refresh pack on every send", icon = R.drawable.ic_kds_refresh,
-                    description = "Shows WhatsApp's pack screen before each send, which makes WhatsApp re-read the pack so the new " +
-                        "sticker is surely there. One extra tap. Turns on by itself if WhatsApp misses new stickers twice in a row.",
-                    trailing = {
-                        KdsFilterChip(if (state.alwaysRefresh) "On" else "Off", state.alwaysRefresh, { actions.setAlwaysRefresh(!state.alwaysRefresh) })
-                    },
-                )
-            }) + state.packs.map { info ->
-                {
-                    val pack = info.pack
-                    KdsSettingsRow(
-                        title = pack.title, icon = if (pack.custom) R.drawable.ic_kds_folder else R.drawable.ic_kds_phone,
-                        description = when {
-                            info.added -> if (pack.custom) "In WhatsApp's sticker picker · %d stickers".format(info.count)
-                                else "In WhatsApp · your latest %d of %d sent, newest first; older ones drop off".format(info.count, StickerPacks.MAX)
-                            info.count >= StickerPacks.MIN -> "%d stickers ready to add to WhatsApp.".format(info.count)
-                            pack.custom -> "%d sticker%s. Add at least %d to send it to WhatsApp.".format(info.count, if (info.count == 1) "" else "s", StickerPacks.MIN)
-                            else -> "Appears in WhatsApp after you send your first ${if (pack.animated) "animated " else ""}sticker."
-                        },
-                        onClick = if (info.count > 0) ({ openPack = pack.id }) else null,
-                        trailing = { if (info.added) KdsBadge("Added", BadgeTone.SOFT) },
-                    )
-                }
-            })
-            KdsInfo("Make your own pack", "On the Stickers tab, tap Select, pick up to ${StickerPacks.MAX} stickers, then Create pack.",
-                style = Kds.type.caption, color = Kds.colors.mutedForeground, modifier = Modifier.padding(horizontal = 4.dp))
-
-            // ---- 7. Appearance ----
-            val still = remember { systemWantsStill(ctx) }
-            KdsSettingsGroup("Appearance", listOf(
-                {
-                    KdsSettingsRow(
-                        title = "Theme", icon = R.drawable.ic_kds_sliders,
-                        description = when (state.themeMode) {
-                            ThemeMode.SYSTEM -> "Follows your phone's dark mode setting"
-                            ThemeMode.LIGHT -> "Always light"
-                            ThemeMode.DARK -> "Always dark"
-                        },
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to "Light", ThemeMode.SYSTEM to "System").forEach { (m, label) ->
-                            KdsFilterChip(label, state.themeMode == m, { actions.setThemeMode(m) })
-                        }
+          when (page) {
+            null -> {
+                // ---- 1. Finish setup (only while it isn't done) ----
+                if (!state.setupDone) {
+                    app.stickersearch.ui.kds.KdsPanel {
+                        Text("Finish setup", style = Kds.type.heading, color = Kds.colors.foreground)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            listOfNotNull(
+                                "pick WhatsApp's folder".takeIf { !p.safHeld && !p.allFiles },
+                                "get the search models".takeIf { !state.models.searchModelsReady },
+                            ).joinToString(" and ").replaceFirstChar { it.uppercase() }.ifBlank { "Choose how to describe your stickers" } + ".",
+                            style = Kds.type.caption, color = Kds.colors.mutedForeground,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        KdsButton("Continue setup", actions.reopenSetup, block = true)
                     }
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Animate stickers in the grid", icon = R.drawable.ic_kds_play,
-                        description = if (still) "Paused while Battery Saver or \u201cRemove animations\u201d is on. " +
-                            "Animated stickers on screen play twice, like in WhatsApp, then stop until you scroll away and back."
-                        else "Animated stickers on screen play twice, like in WhatsApp, then stop until you scroll away and back. " +
-                            "Paused automatically in Battery Saver.",
-                        trailing = { KdsFilterChip(if (state.animateGrid) "On" else "Off", state.animateGrid, { actions.setAnimateGrid(!state.animateGrid) }) },
-                    )
-                },
-            ))
+                }
 
-            // ---- 8. Background ----
-            val maker = remember { app.stickersearch.device.PhoneMaker.of(android.os.Build.MANUFACTURER) }
-            Column(Modifier.bringIntoViewRequester(batteryPanel), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            state.lastStop?.let { st -> LastStopCallout(st, state, maker, actions) }
-            KdsSettingsGroup("Background", listOfNotNull<@Composable () -> Unit>(
-                {
+
+                SettingsHome(state, maker) { page = it }
+            }
+            "stickers" -> {
+                // ---- 2. Your stickers ----
+                Box(Modifier.bringIntoViewRequester(statusPanel)) { StatusPanel(state, actions) }
+
+                // ---- 3. Sticker access ----
+                KdsSettingsGroup("Sticker access", listOf<@Composable () -> Unit>(
+                    {
+                        KdsSettingsRow(
+                            title = "WhatsApp media folder", icon = R.drawable.ic_kds_folder,
+                            description = if (p.safHeld) p.safTreeId?.substringAfter(':')?.replace("/", " › ")
+                            else if (p.safTree != null) "Access was removed. Pick the folder again."
+                            else "Pick the Media folder once. Access stays until you remove it.",
+                            onClick = if (p.safHeld) actions.pickFolder else null,
+                            trailing = {
+                                if (p.safHeld) KdsBadge("Granted", BadgeTone.SOFT)
+                                else KdsButton("Pick folder", actions.pickFolder, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                            },
+                        )
+                    },
+                ) + (if (StickerPacks.BUSINESS_ENABLED && (p.businessTree != null || StickerPacks.WHATSAPP_BUSINESS in p.whatsApps)) listOf<@Composable () -> Unit>({
                     KdsSettingsRow(
-                        title = "Daily check while charging", icon = R.drawable.ic_kds_refresh,
-                        description = "Finds new and removed stickers, then describes new ones. Android decides the exact time.",
-                        trailing = { KdsBadge("On", BadgeTone.SOFT) },
-                    )
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Skip battery optimisation", icon = R.drawable.ic_kds_battery,
-                        description = "Lets the app keep working while the phone sleeps. On its own this often isn't enough " +
-                            "for long describing runs; see the rows below.",
+                        title = "WhatsApp Business folder", icon = R.drawable.ic_kds_folder,
+                        description = if (p.businessHeld) p.businessTree?.let { android.provider.DocumentsContract.getTreeDocumentId(it) }
+                                ?.substringAfter(':')?.replace("/", " › ")
+                            else "WhatsApp Business keeps its own stickers. Pick its Media folder too, and both go into one library.",
+                        onClick = if (p.businessHeld) actions.pickBusinessFolder else null,
                         trailing = {
-                            if (state.batteryUnrestricted) KdsBadge("Allowed", BadgeTone.SOFT)
-                            else KdsButton("Allow", actions.openBatterySettings, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                            if (p.businessHeld) KdsBadge("Granted", BadgeTone.SOFT)
+                            else KdsButton("Pick folder", actions.pickBusinessFolder, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
                         },
                     )
-                },
-                {
-                    val level = app.stickersearch.device.BatteryAccess.level(state.battery)
-                    val steps = app.stickersearch.device.BatteryAccess.steps(android.os.Build.VERSION.SDK_INT, android.os.Build.MANUFACTURER)
+                }) else emptyList()) + (if (app.stickersearch.compat.Compat.pathFallbackAvailable) listOf<@Composable () -> Unit>({
+                        // Android 9-10 only: the storage permission as a fallback. Android 11+ uses only the picked folder.
+                        KdsSettingsRow(
+                            title = "Storage permission", icon = R.drawable.ic_kds_shield,
+                            description = "Optional. Used only when the folder isn't picked.",
+                            trailing = {
+                                if (p.allFiles) KdsBadge("Granted", BadgeTone.SOFT)
+                                else KdsButton("Allow", actions.openAllFiles, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                            },
+                        )
+                    },
+                ) else emptyList()))
+                if (pickedStickersOnly) {
+                    KdsCallout("You picked WhatsApp Stickers only, so the stickers in Backup Excluded Stickers are missed. Pick Media instead.",
+                        CalloutTone.WARNING, title = "One folder is missing")
+                }
+
+            }
+            "ai" -> {
+                // ---- 4. AI models, 5. Describe on a PC ----
+                Box(Modifier.bringIntoViewRequester(modelsPanel)) { ModelsGroup(state, actions) { kind -> confirm = "model:${kind.name}" } }
+                Box(Modifier.bringIntoViewRequester(pcPanel)) { PcPanel(state, actions) }
+
+            }
+            "whatsapp" -> {
+                // ---- 6. WhatsApp ----
+                val quickReady = state.packs.filter { !it.pack.custom }.all { it.added }
+                KdsSettingsGroup("WhatsApp", (if (p.whatsApps.size > 1) listOf<@Composable () -> Unit>({
                     KdsSettingsRow(
-                        title = "Android battery setting", icon = R.drawable.ic_kds_battery,
-                        description = when (level) {
-                            app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED ->
-                                "Unrestricted in Android's own setting." + (maker?.let { " ${it.brand} adds its own setting on top; see ${it.setting} below." } ?: " If runs still stop: $steps")
-                            app.stickersearch.device.BatteryAccess.Level.RESTRICTED ->
-                                "Android is holding the app back in the background, so describing stops early. To fix it: $steps"
-                            else -> "Needed for describing to run for hours (with thousands of stickers it takes several nights). " +
-                                "Android doesn't let apps switch this on themselves; it takes a few taps: $steps"
-                        },
+                        title = "Send with", icon = R.drawable.ic_kds_phone,
+                        description = "Both WhatsApp and WhatsApp Business are installed. Stickers go to the one chosen here.",
                         trailing = {
-                            when (level) {
-                                app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED -> KdsBadge("Unrestricted", BadgeTone.SOFT)
-                                app.stickersearch.device.BatteryAccess.Level.RESTRICTED -> KdsBadge("Restricted", BadgeTone.DANGER)
-                                else -> KdsBadge("Optimised", BadgeTone.WARNING)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                KdsFilterChip("WhatsApp", p.sendWith == StickerPacks.WHATSAPP, { actions.setSendWith(StickerPacks.WHATSAPP) })
+                                KdsFilterChip("Business", p.sendWith == StickerPacks.WHATSAPP_BUSINESS, { actions.setSendWith(StickerPacks.WHATSAPP_BUSINESS) })
                             }
                         },
                     )
-                    if (level != app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED) {
-                        Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, bottom = 14.dp)) {
-                            KdsButton("Open app settings", actions.openAppSettings, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
-                        }
+                }) else emptyList()) + listOf<@Composable () -> Unit>({
+                    KdsSettingsRow(
+                        title = "Quick send", icon = R.drawable.ic_kds_phone,
+                        description = if (quickReady) "Set up. Send in WhatsApp goes straight back to your chat."
+                            else "Add both AI Sticker Search packs to WhatsApp once, so Send in WhatsApp never stops at WhatsApp's Add screen.",
+                        onClick = if (quickReady) null else actions.setUpQuickSend,
+                        trailing = { if (quickReady) KdsBadge("Ready", BadgeTone.SOFT) else KdsButton("Set up", actions.setUpQuickSend, size = ButtonSize.SM) },
+                    )
+                }, {
+                    KdsSettingsRow(
+                        title = "Refresh pack on every send", icon = R.drawable.ic_kds_refresh,
+                        description = "Shows WhatsApp's pack screen before each send, which makes WhatsApp re-read the pack so the new " +
+                            "sticker is surely there. One extra tap. Turns on by itself if WhatsApp misses new stickers twice in a row.",
+                        trailing = {
+                            KdsFilterChip(if (state.alwaysRefresh) "On" else "Off", state.alwaysRefresh, { actions.setAlwaysRefresh(!state.alwaysRefresh) })
+                        },
+                    )
+                }) + state.packs.map { info ->
+                    {
+                        val pack = info.pack
+                        KdsSettingsRow(
+                            title = pack.title, icon = if (pack.custom) R.drawable.ic_kds_folder else R.drawable.ic_kds_phone,
+                            description = when {
+                                info.added -> if (pack.custom) "In WhatsApp's sticker picker · %d stickers".format(info.count)
+                                    else "In WhatsApp · your latest %d of %d sent, newest first; older ones drop off".format(info.count, StickerPacks.MAX)
+                                info.count >= StickerPacks.MIN -> "%d stickers ready to add to WhatsApp.".format(info.count)
+                                pack.custom -> "%d sticker%s. Add at least %d to send it to WhatsApp.".format(info.count, if (info.count == 1) "" else "s", StickerPacks.MIN)
+                                else -> "Appears in WhatsApp after you send your first ${if (pack.animated) "animated " else ""}sticker."
+                            },
+                            onClick = if (info.count > 0) ({ openPack = pack.id }) else null,
+                            trailing = { if (info.added) KdsBadge("Added", BadgeTone.SOFT) },
+                        )
                     }
-                },
-                maker?.let { mk ->
+                })
+                KdsInfo("Make your own pack", "On the Stickers tab, long-press a sticker and slide across others (or tap Select), then Add to pack: pick one of these packs or make a new one. Up to ${StickerPacks.MAX} stickers per pack.",
+                    style = Kds.type.caption, color = Kds.colors.mutedForeground, modifier = Modifier.padding(horizontal = 4.dp))
+
+            }
+            "appearance" -> {
+                // ---- 7. Appearance ----
+                val still = remember { systemWantsStill(ctx) }
+                KdsSettingsGroup(null, listOf(
                     {
                         KdsSettingsRow(
-                            title = "${mk.brand}: ${mk.setting}", icon = R.drawable.ic_kds_phone,
-                            description = mk.steps + " The app can't check this setting itself, so mark it Done when you've changed it.",
-                            trailing = {
-                                KdsFilterChip(if (state.makerStepDone) "Done" else "Not yet", state.makerStepDone,
-                                    { actions.setMakerStepDone(!state.makerStepDone) })
+                            title = "Theme", icon = R.drawable.ic_kds_sliders,
+                            description = when (state.themeMode) {
+                                ThemeMode.SYSTEM -> "Follows your phone's dark mode setting"
+                                ThemeMode.LIGHT -> "Always light"
+                                ThemeMode.DARK -> "Always dark"
                             },
                         )
-                        Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, bottom = 14.dp)) {
-                            KdsButton("Open ${mk.setting}", actions.openMakerSettings, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            listOf(ThemeMode.DARK to "Dark", ThemeMode.LIGHT to "Light", ThemeMode.SYSTEM to "System").forEach { (m, label) ->
+                                KdsFilterChip(label, state.themeMode == m, { actions.setThemeMode(m) })
+                            }
                         }
-                    }
-                },
-            ))
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Animate stickers in the grid", icon = R.drawable.ic_kds_play,
+                            description = if (still) "Paused while Battery Saver or \u201cRemove animations\u201d is on. " +
+                                "Animated stickers on screen play twice, like in WhatsApp, then stop until you scroll away and back."
+                            else "Animated stickers on screen play twice, like in WhatsApp, then stop until you scroll away and back. " +
+                                "Paused automatically in Battery Saver.",
+                            trailing = { KdsFilterChip(if (state.animateGrid) "On" else "Off", state.animateGrid, { actions.setAnimateGrid(!state.animateGrid) }) },
+                        )
+                    },
+                ))
+
             }
+            "background" -> {
+                // ---- 8. Background ----
+                Column(Modifier.bringIntoViewRequester(batteryPanel), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                state.lastStop?.let { st -> LastStopCallout(st, state, maker, actions) }
+                KdsSettingsGroup("Background", listOfNotNull<@Composable () -> Unit>(
+                    {
+                        KdsSettingsRow(
+                            title = "Daily check while charging", icon = R.drawable.ic_kds_refresh,
+                            description = "Finds new and removed stickers, then describes new ones. Android decides the exact time.",
+                            trailing = { KdsBadge("On", BadgeTone.SOFT) },
+                        )
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Skip battery optimisation", icon = R.drawable.ic_kds_battery,
+                            description = "Lets the app keep working while the phone sleeps. On its own this often isn't enough " +
+                                "for long describing runs; see the rows below.",
+                            trailing = {
+                                if (state.batteryUnrestricted) KdsBadge("Allowed", BadgeTone.SOFT)
+                                else KdsButton("Allow", actions.openBatterySettings, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                            },
+                        )
+                    },
+                    {
+                        val level = app.stickersearch.device.BatteryAccess.level(state.battery)
+                        val steps = app.stickersearch.device.BatteryAccess.steps(android.os.Build.VERSION.SDK_INT, android.os.Build.MANUFACTURER)
+                        KdsSettingsRow(
+                            title = "Android battery setting", icon = R.drawable.ic_kds_battery,
+                            description = when (level) {
+                                app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED ->
+                                    "Unrestricted in Android's own setting." + (maker?.let { " ${it.brand} adds its own setting on top; see ${it.setting} below." } ?: " If runs still stop: $steps")
+                                app.stickersearch.device.BatteryAccess.Level.RESTRICTED ->
+                                    "Android is holding the app back in the background, so describing stops early. To fix it: $steps"
+                                else -> "Needed for describing to run for hours (with thousands of stickers it takes several nights). " +
+                                    "Android doesn't let apps switch this on themselves; it takes a few taps: $steps"
+                            },
+                            trailing = {
+                                when (level) {
+                                    app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED -> KdsBadge("Unrestricted", BadgeTone.SOFT)
+                                    app.stickersearch.device.BatteryAccess.Level.RESTRICTED -> KdsBadge("Restricted", BadgeTone.DANGER)
+                                    else -> KdsBadge("Optimised", BadgeTone.WARNING)
+                                }
+                            },
+                        )
+                        if (level != app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED) {
+                            Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, bottom = 14.dp)) {
+                                KdsButton("Open app settings", actions.openAppSettings, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                            }
+                        }
+                    },
+                    maker?.let { mk ->
+                        {
+                            KdsSettingsRow(
+                                title = "${mk.brand}: ${mk.setting}", icon = R.drawable.ic_kds_phone,
+                                description = mk.steps + " The app can't check this setting itself, so mark it Done when you've changed it.",
+                                trailing = {
+                                    KdsFilterChip(if (state.makerStepDone) "Done" else "Not yet", state.makerStepDone,
+                                        { actions.setMakerStepDone(!state.makerStepDone) })
+                                },
+                            )
+                            Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 16.dp, bottom = 14.dp)) {
+                                KdsButton("Open ${mk.setting}", actions.openMakerSettings, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM)
+                            }
+                        }
+                    },
+                ))
+                }
 
-            // ---- 9. Data & privacy ----
-            KdsSettingsGroup("Data & privacy", listOf(
-                {
-                    KdsSettingsRow(
-                        title = "Storage used", icon = R.drawable.ic_kds_file,
-                        description = "Models ${mb(state.storage.models)} · previews ${mb(state.storage.previews)} · index ${mb(state.storage.database)}. " +
-                            "Uninstalling the app removes all of it.",
-                    )
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Privacy policy", icon = R.drawable.ic_kds_lock,
-                        description = "Stickers, chats and descriptions stay on this phone. The internet is used only to download the AI models.",
-                        onClick = { actions.openUrl(PRIVACY_URL) },
-                    )
-                },
-                {
-                    KdsSettingsRow(title = "Terms of use", icon = R.drawable.ic_kds_file, onClick = { actions.openUrl(TERMS_URL) })
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Delete index", icon = R.drawable.ic_kds_trash, danger = true,
-                        description = "Thumbnails, keyframes, descriptions and your edits. Your WhatsApp stickers and the models stay.",
-                        onClick = { confirm = "index" },
-                    )
-                },
-            ))
+            }
+            "privacy" -> {
+                // ---- 9. Data & privacy ----
+                KdsSettingsGroup(null, listOf(
+                    {
+                        KdsSettingsRow(
+                            title = "Storage used", icon = R.drawable.ic_kds_file,
+                            description = "Models ${mb(state.storage.models)} · previews ${mb(state.storage.previews)} · index ${mb(state.storage.database)}. " +
+                                "Uninstalling the app removes all of it.",
+                        )
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Privacy policy", icon = R.drawable.ic_kds_lock,
+                            description = "Stickers, chats and descriptions stay on this phone. The internet is used only to download the AI models.",
+                            onClick = { actions.openUrl(PRIVACY_URL) },
+                        )
+                    },
+                    {
+                        KdsSettingsRow(title = "Terms of use", icon = R.drawable.ic_kds_file, onClick = { actions.openUrl(TERMS_URL) })
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Delete index", icon = R.drawable.ic_kds_trash, danger = true,
+                            description = "Thumbnails, keyframes, descriptions and your edits. Your WhatsApp stickers and the models stay.",
+                            onClick = { confirm = "index" },
+                        )
+                    },
+                ))
 
-            // ---- 10. Help & diagnostics ----
-            KdsSettingsGroup("Help & diagnostics", listOf(
-                {
-                    KdsSettingsRow(
-                        title = "How to use", icon = R.drawable.ic_kds_play,
-                        description = "An 8-second clip: type what you mean, see the stickers, tap the green button to send.",
-                        onClick = { howTo = true },
-                    )
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Report", icon = R.drawable.ic_kds_copy,
-                        description = "Counts, timings and file names only. No images, no chats.",
-                        trailing = { KdsButton("Copy", actions.copyReport, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM) },
-                    )
-                },
-                {
-                    KdsSettingsRow(
-                        title = if (state.diagnosticRunning) "Running full diagnostic" else "Full diagnostic scan",
-                        icon = R.drawable.ic_kds_search, description = "Re-checks every access method. Takes a minute or two.",
-                        onClick = if (state.diagnosticRunning) null else actions.runDiagnostic,
-                    )
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Share from WhatsApp", icon = R.drawable.ic_kds_share,
-                        description = "Long-press a sticker in a chat and share it here. ${state.eventCount} events logged.",
-                    )
-                },
-                {
-                    KdsSettingsRow(title = if (showReport) "Hide report" else "Show report", icon = R.drawable.ic_kds_file,
-                        onClick = { showReport = !showReport })
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Open-source licences", icon = R.drawable.ic_kds_file,
-                        description = "AI Sticker Search is open source (MIT). It uses ONNX Runtime (MIT), MediaPipe (Apache 2.0), " +
-                            "Lottie (Apache 2.0), AndroidX (Apache 2.0) and the Geist font (SIL OFL). Models: multilingual-e5-small (MIT), " +
-                            "SigLIP2 (Apache 2.0), Gemma (Gemma Terms of Use).",
-                        onClick = { actions.openUrl(SOURCE_URL) },
-                    )
-                },
-                {
-                    KdsSettingsRow(
-                        title = "Contact & feedback", icon = R.drawable.ic_kds_send,
-                        description = "Questions, ideas or a bug: write to $CONTACT_EMAIL.",
-                        onClick = { actions.openUrl("mailto:$CONTACT_EMAIL?subject=" + android.net.Uri.encode("AI Sticker Search feedback")) },
-                    )
-                },
-                {
-                    KdsSettingsRow(title = "Version", icon = R.drawable.ic_kds_spark, trailing = {
-                        Text(remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }, style = Kds.type.caption, color = Kds.colors.mutedForeground)
-                    })
-                },
-            ))
-            if (showReport) {
-                val json by produceState("{}", state.diagnostic, state.ai.counts, state.lastRun) { value = actions.reportJson() }
-                KdsPanel {
-                    Text(json, style = Kds.type.mono, color = Kds.colors.foreground)
+            }
+            "help" -> {
+                // ---- 10. Help & diagnostics ----
+                KdsSettingsGroup("Help & diagnostics", listOf(
+                    {
+                        KdsSettingsRow(
+                            title = "How to use", icon = R.drawable.ic_kds_play,
+                            description = "An 8-second clip: type what you mean, see the stickers, tap the green button to send.",
+                            onClick = { howTo = true },
+                        )
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Report", icon = R.drawable.ic_kds_copy,
+                            description = "Counts, timings and file names only. No images, no chats.",
+                            trailing = { KdsButton("Copy", actions.copyReport, variant = ButtonVariant.OUTLINE, size = ButtonSize.SM) },
+                        )
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = if (state.diagnosticRunning) "Running full diagnostic" else "Full diagnostic scan",
+                            icon = R.drawable.ic_kds_search, description = "Re-checks every access method. Takes a minute or two.",
+                            onClick = if (state.diagnosticRunning) null else actions.runDiagnostic,
+                        )
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Share from WhatsApp", icon = R.drawable.ic_kds_share,
+                            description = "Long-press a sticker in a chat and share it here. ${state.eventCount} events logged.",
+                        )
+                    },
+                    {
+                        KdsSettingsRow(title = if (showReport) "Hide report" else "Show report", icon = R.drawable.ic_kds_file,
+                            onClick = { showReport = !showReport })
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Open-source licences", icon = R.drawable.ic_kds_file,
+                            description = "AI Sticker Search is open source (MIT). It uses ONNX Runtime (MIT), MediaPipe (Apache 2.0), " +
+                                "Lottie (Apache 2.0), AndroidX (Apache 2.0) and the Geist font (SIL OFL). Models: multilingual-e5-small (MIT), " +
+                                "SigLIP2 (Apache 2.0), Gemma (Gemma Terms of Use).",
+                            onClick = { actions.openUrl(SOURCE_URL) },
+                        )
+                    },
+                    {
+                        KdsSettingsRow(
+                            title = "Contact & feedback", icon = R.drawable.ic_kds_send,
+                            description = "Questions, ideas or a bug: write to $CONTACT_EMAIL.",
+                            onClick = { actions.openUrl("mailto:$CONTACT_EMAIL?subject=" + android.net.Uri.encode("AI Sticker Search feedback")) },
+                        )
+                    },
+                    {
+                        KdsSettingsRow(title = "Version", icon = R.drawable.ic_kds_spark, trailing = {
+                            Text(remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }, style = Kds.type.caption, color = Kds.colors.mutedForeground)
+                        })
+                    },
+                ))
+                if (showReport) {
+                    val json by produceState("{}", state.diagnostic, state.ai.counts, state.lastRun) { value = actions.reportJson() }
+                    KdsPanel {
+                        Text(json, style = Kds.type.mono, color = Kds.colors.foreground)
+                    }
                 }
             }
+          }
         }
+    }
     }
     when {
         confirm == "index" -> KdsDialog(
@@ -719,4 +742,70 @@ private fun Stat(value: String, label: String) {
         Text(value, style = Kds.type.stat, color = Kds.colors.foreground)
         Text(label, style = Kds.type.caption, color = Kds.colors.mutedForeground)
     }
+}
+
+internal data class SettingsPage(val id: String, val title: String, @androidx.annotation.DrawableRes val icon: Int)
+
+/** The main settings, in order; each opens its own page. */
+internal val SETTINGS_PAGES = listOf(
+    SettingsPage("stickers", "Your stickers", R.drawable.ic_kds_grid),
+    SettingsPage("ai", "AI models", R.drawable.ic_kds_spark),
+    SettingsPage("whatsapp", "WhatsApp & packs", R.drawable.ic_kds_phone),
+    SettingsPage("appearance", "Appearance", R.drawable.ic_kds_sliders),
+    SettingsPage("background", "Battery & background", R.drawable.ic_kds_battery),
+    SettingsPage("privacy", "Data & privacy", R.drawable.ic_kds_lock),
+    SettingsPage("help", "Help & about", R.drawable.ic_kds_alert),
+)
+
+/** A sub-page's top bar: back, then the page's name. */
+@Composable
+private fun SettingsPageBar(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 12.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        app.stickersearch.ui.kds.KdsIconButton(R.drawable.ic_kds_chev_l, "Back to Settings", onBack)
+        Text(title, style = Kds.type.title, color = Kds.colors.foreground)
+    }
+}
+
+/** The first level: one row per main setting, each with a one-line summary of where it stands. */
+@Composable
+private fun SettingsHome(state: UiState, maker: app.stickersearch.device.PhoneMaker?, open: (String) -> Unit) {
+    val p = state.permissions
+    val c = state.ai.counts
+    val battery = app.stickersearch.device.BatteryAccess.level(state.battery)
+    val packs = state.packs.count { it.pack.custom }
+    fun summary(id: String): String = when (id) {
+        "stickers" -> (if (p.safHeld || p.allFiles) "%,d stickers · %,d described".format(state.indexedCount, c.annotated)
+            else "Pick WhatsApp's folder to begin")
+        "ai" -> listOf(
+            if (state.models.searchModelsReady) "Search models ready" else "Search models not downloaded",
+            "describe on this phone or a PC",
+        ).joinToString(" · ")
+        "whatsapp" -> listOf(
+            if (state.packs.filter { !it.pack.custom }.all { it.added }) "Quick send ready" else "Quick send not set up",
+            if (packs == 0) "no packs of your own yet" else "$packs pack${if (packs == 1) "" else "s"} of your own",
+        ).joinToString(" · ")
+        "appearance" -> listOf(
+            when (state.themeMode) { ThemeMode.SYSTEM -> "Theme follows the phone"; ThemeMode.LIGHT -> "Light"; ThemeMode.DARK -> "Dark" },
+            if (state.animateGrid) "stickers animate" else "stickers still",
+        ).joinToString(" · ")
+        "background" -> when (battery) {
+            app.stickersearch.device.BatteryAccess.Level.UNRESTRICTED ->
+                "Battery unrestricted" + if (maker != null && !state.makerStepDone) " · ${maker.brand} step to check" else ""
+            app.stickersearch.device.BatteryAccess.Level.RESTRICTED -> "Battery restricted: describing stops early"
+            else -> "Battery optimised: long runs may stop"
+        }
+        "privacy" -> "Storage ${mb(state.storage.models + state.storage.previews + state.storage.database)} · privacy policy · delete index"
+        else -> "How to use, contact, diagnostics, version"
+    }
+    KdsSettingsGroup(null, SETTINGS_PAGES.map { pg ->
+        {
+            KdsSettingsRow(
+                title = pg.title, icon = pg.icon, description = summary(pg.id), onClick = { open(pg.id) },
+                trailing = { KdsIcon(R.drawable.ic_kds_chev_r, 16.dp, Kds.colors.mutedForeground) },
+            )
+        }
+    })
 }
