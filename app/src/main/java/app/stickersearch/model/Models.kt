@@ -45,6 +45,8 @@ data class DirStats(
     var fileCount: Int = 0,
     var totalBytes: Long = 0,
     var hasNoMedia: Boolean = false,
+    /** Files by extension, e.g. {"webp": 812, "opus": 3}: shows files the scan skips (like sounds). */
+    val extensions: MutableMap<String, Int> = mutableMapOf(),
 )
 
 /** What a source could (or could not) see. */

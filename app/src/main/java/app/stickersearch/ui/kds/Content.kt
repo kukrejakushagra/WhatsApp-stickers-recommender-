@@ -309,6 +309,8 @@ fun KdsMediaTile(
     onAction: (() -> Unit)? = null,
     /** Shows a spinner in the corner button (the action is under way). */
     actionBusy: Boolean = false,
+    /** A speaker in the top-left corner: the sticker has a sound (WhatsApp's sound stickers). */
+    sound: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val c = Kds.colors
@@ -334,6 +336,14 @@ fun KdsMediaTile(
                     .background(c.mediaOverlay, RoundedCornerShape(KdsRadius.xs)).padding(horizontal = 4.dp),
             )
         }
+    }
+    if (sound) {
+        Box(
+            Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp)
+                .background(c.mediaOverlay, CircleShape)
+                .semantics { contentDescription = "Has sound" },
+            contentAlignment = Alignment.Center,
+        ) { KdsIcon(R.drawable.ic_kds_volume, 13.dp, Color.White) }
     }
     if (!selectable && actionIcon != null && onAction != null) {
         // 32dp visible disc inside a 44dp touch target, so it's easy to hit without covering the sticker.

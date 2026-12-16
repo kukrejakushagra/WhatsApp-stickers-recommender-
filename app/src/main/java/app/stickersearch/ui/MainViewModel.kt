@@ -140,6 +140,8 @@ data class SearchState(
     val recentlyUsed: List<StickerRow> = emptyList(),
     /** Graph neighbours of the top results, with why each is related. */
     val related: List<Pair<StickerRow, String>> = emptyList(),
+    /** The (trimmed) text the shown results are for. */
+    val resultsFor: String = "",
 )
 
 /** "Help me reply" with images: attachments, progress and results. */
@@ -326,6 +328,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch(Dispatchers.Default) { engine.warmUp() }
+        checkSounds()
         observePcExport()
         observeModelDownload()
         loadSetup()
@@ -444,6 +447,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 topics = rel.topics.map { (label, ids) -> label to ids.mapNotNull { byId[it] } }.filter { it.second.isNotEmpty() },
                 extras = extras, extrasFile = file,
             )
+        }
+    }
+
+    /**
+     * Checks stickers found before sounds were recorded (new ones are checked as they're scanned),
+     * a batch at a time, so the grid can mark the ones with sound.
+     */
+    private fun checkSounds() = viewModelScope.launch(Dispatchers.IO) {
+        while (true) {
+            val batch = db.stickers().soundUnchecked(200)
+            if (batch.isEmpty()) break
+            for (c in batch) {
+                val bytes = c.uri?.let { u -> runCatching { ctx.contentResolver.openInputStream(Uri.parse(u))?.use { it.readBytes() } }.getOrNull() }
+                db.stickers().setSoundKind(c.id, bytes?.let { app.stickersearch.media.WebpInspect.soundKind(it) }.orEmpty())
+            }
+        }
+    }
+
+    /** Plays a sticker's sound, as WhatsApp does when a sound sticker is tapped. */
+    fun playStickerSound(row: StickerRow) {
+        val uri = row.primaryUri ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val extra = runCatching { ctx.contentResolver.openInputStream(Uri.parse(uri))?.use { app.stickersearch.media.WebpInspect.extras(it.readBytes()) } }
+                .getOrNull()?.firstOrNull { it.isAudio } ?: return@launch
+            playSound(uri, extra)
         }
     }
 
@@ -735,22 +763,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------------- search ----------------
 
+    /**
+     * Searches as you type, once typing pauses. The results always belong to what's in the box: a
+     * search for older text never lands, and stopping without pressing search still leaves results.
+     */
     fun onQueryChange(q: String) {
+        val before = _state.value.search
         _state.update { it.copy(search = it.search.copy(query = q)) }
-        searchJob?.cancel()
         if (q.isBlank()) {
-            _state.update { it.copy(search = it.search.copy(results = emptyList(), searched = false, searching = false)) }
+            searchJob?.cancel()
+            _state.update { it.copy(search = it.search.copy(results = emptyList(), related = emptyList(), searched = false, searching = false, resultsFor = "")) }
             return
         }
+        // Same words (only spacing changed) and already searched or searching: nothing to redo.
+        if (q.trim() == before.query.trim() && (before.searching || before.resultsFor == q.trim())) return
+        searchJob?.cancel()
+        _state.update { it.copy(search = it.search.copy(searching = true)) }
         searchJob = viewModelScope.launch {
-            delay(350)
+            delay(300)
             runSearch(q, remember = false)
         }
     }
 
+    /** The search key: finishes the search now if typing hadn't paused yet, and remembers it. */
     fun submitSearch() {
-        val q = _state.value.search.query
+        val s = _state.value.search
+        val q = s.query
         if (q.isBlank()) return
+        if (s.resultsFor == q.trim() && !s.searching) { rememberSearch(q); return }
         searchJob?.cancel()
         searchJob = viewModelScope.launch { runSearch(q, remember = true) }
     }
@@ -763,6 +803,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun runSearch(q: String, remember: Boolean) {
         _state.update { it.copy(search = it.search.copy(searching = true)) }
         val r = withContext(Dispatchers.Default) { engine.search(q) }
+        // The box changed while this ran: its own search is on the way.
+        if (_state.value.search.query.trim() != q.trim()) return
         val byId = _state.value.stickers.associateBy { it.id }
         // Graph-expanded retrieval: stickers linked to the best results (same story, look, or theme).
         val related = graph.expand(r.hits.map { it.id }, r.hits.map { it.id }.toSet()).mapNotNull { (id, why) -> byId[id]?.let { it to why } }
@@ -770,7 +812,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(search = it.search.copy(
                 results = r.hits.mapNotNull { h -> byId[h.id] }, matched = r.hits.associate { h -> h.id to h.matched },
                 related = related,
-                searching = false, millis = r.millis, searched = true,
+                searching = false, millis = r.millis, searched = true, resultsFor = q.trim(),
             ))
         }
         if (remember) rememberSearch(q)
@@ -862,6 +904,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun startSelecting(preselect: Long? = null) =
         _state.update { it.copy(selecting = true, selected = listOfNotNull(preselect).toSet()) }
 
+    /** Drag-select: replaces the selection (kept to one pack's worth, in the order given). */
+    fun setSelected(ids: List<Long>) = _state.update { s ->
+        if (ids.size > StickerPacks.MAX && s.selected.size < StickerPacks.MAX) toast("A pack holds up to ${StickerPacks.MAX} stickers, so the selection stops there.")
+        s.copy(selecting = true, selected = ids.distinct().take(StickerPacks.MAX).toSet())
+    }
+
     fun stopSelecting() = _state.update { it.copy(selecting = false, selected = emptySet()) }
 
     fun toggleSelected(id: Long) = _state.update { s ->
@@ -925,39 +973,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * WhatsApp shows its Add screen; after that the pack just updates there. The pack becomes the
      * one-tap default for "Add to pack".
      */
+    /**
+     * Adds [row] to [pack]; with no pack given, to the pack used last for its kind (static or animated),
+     * else another of the user's packs with room, else a new pack called [newName]. Then WhatsApp's own
+     * pack screen opens, so WhatsApp takes the update straight away.
+     */
     fun addToPack(row: StickerRow, pack: StickerPacks.Pack?, newName: String?, askToAdd: (Intent) -> Unit = {}) {
         if (row.isLottieRow()) return toast("WhatsApp packs only take WebP, so Lottie stickers can't be added.")
         viewModelScope.launch {
-            val target = withContext(Dispatchers.IO) { pack ?: StickerPacks.createPack(ctx, newName ?: "My stickers", row.isAnimated) }
+            val target = withContext(Dispatchers.IO) {
+                pack ?: run {
+                    val mine = StickerPacks.custom(ctx).filter { it.animated == row.isAnimated }
+                    val roomy = { p: StickerPacks.Pack -> StickerPacks.entries(ctx, p).let { e -> e.size < StickerPacks.MAX || e.any { it.sha == row.sha256 } } }
+                    StickerPacks.defaultPack(ctx, row.isAnimated)?.takeIf(roomy) ?: mine.firstOrNull(roomy)
+                        ?: StickerPacks.createPack(ctx, newName ?: "My stickers", row.isAnimated)
+                }
+            }
             if (target.animated != row.isAnimated) {
                 return@launch toast("“${target.title}” is for ${if (target.animated) "animated" else "static"} stickers; WhatsApp can't mix the two.")
             }
-            // Had WhatsApp read this pack's last change? If not, it isn't re-reading by itself and is shown the pack again.
-            val missedLast = StickerPacks.lastReadVersion(ctx, target) < StickerPacks.version(ctx, target)
             val r = withContext(Dispatchers.IO) { StickerPacks.addMany(ctx, target, packItems(listOf(row))) }
             if (r.added > 0 || r.full == 0 && r.skipped.isEmpty()) StickerPacks.setDefaultPack(ctx, target)
             refreshPacks()
             val n = StickerPacks.entries(ctx, target).size
-            val inWhatsApp = withContext(Dispatchers.IO) { StickerPacks.isAdded(ctx, target) }
             when {
-                r.full > 0 -> toast("“${target.title}” is full (${StickerPacks.MAX} stickers). Pick another pack, or make a new one.")
+                r.full > 0 -> toast("“${target.title}” is full (${StickerPacks.MAX} stickers). Make a new pack on the Packs page.")
                 r.skipped.isNotEmpty() -> toast(r.skipped.first())
-                r.added == 0 && inWhatsApp -> toast("Already in “${target.title}” in WhatsApp.")
                 n < StickerPacks.MIN ->
                     toast("Added to “${target.title}” ($n). Add ${StickerPacks.MIN - n} more and it goes into WhatsApp: WhatsApp needs ${StickerPacks.MIN}.")
-                !inWhatsApp -> {
-                    toast("Added to “${target.title}”. Tap Add in WhatsApp to put the pack there.")
+                else -> {
+                    toast(if (r.added > 0) "Added to “${target.title}” ($n of ${StickerPacks.MAX}). Opening it in WhatsApp…" else "Already in “${target.title}”. Opening it in WhatsApp…")
                     addPackToWhatsApp(target, askToAdd)
                 }
-                missedLast || StickerPacks.alwaysRefresh(ctx) -> {
-                    // WhatsApp's pack screen makes it re-read the pack; nothing else opens afterwards.
-                    pendingPack = target
-                    try { askToAdd(StickerPacks.addToWhatsAppIntent(ctx, target)) } catch (e: ActivityNotFoundException) {
-                        pendingPack = null
-                    }
-                    toast("Added to “${target.title}” ($n). Updating it in WhatsApp…")
-                }
-                else -> toast("Added to “${target.title}” in WhatsApp ($n of ${StickerPacks.MAX}).")
             }
         }
     }

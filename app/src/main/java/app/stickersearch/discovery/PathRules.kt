@@ -68,6 +68,8 @@ object PathRules {
         if (path.endsWith("/.nomedia")) stats.hasNoMedia = true else {
             stats.fileCount++
             stats.totalBytes += size
+            val ext = path.substringAfterLast('/').substringAfterLast('.', "").lowercase().take(8)
+            stats.extensions.merge(ext.ifEmpty { "(none)" }, 1, Int::plus)
         }
     }
 }

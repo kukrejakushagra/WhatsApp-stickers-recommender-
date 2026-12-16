@@ -25,7 +25,13 @@ data class StickerRow(
     val primaryUri: String?,
     val newest: Long?,
     val fileCount: Int,
-)
+    /** The kind of sound in the file (e.g. "Ogg (Opus/Vorbis) audio"); null or blank when it has none. */
+    val soundKind: String? = null,
+) {
+    val hasSound get() = !soundKind.isNullOrEmpty()
+}
+
+data class SoundCheck(val id: Long, val uri: String?)
 
 data class StatusCount(val status: StickerStatus, val n: Int)
 
@@ -46,11 +52,23 @@ interface StickerDao {
     @Update
     suspend fun update(s: StickerEntity)
 
+    /** Stickers whose file hasn't been checked for a sound yet, with a file to read. */
+    @Query(
+        """
+        SELECT s.id AS id, (SELECT f.uri FROM sticker_files f WHERE f.sticker_id = s.id AND f.missing_since IS NULL LIMIT 1) AS uri
+        FROM stickers s WHERE s.sound_kind IS NULL AND s.status != 'MISSING' LIMIT :limit
+        """,
+    )
+    suspend fun soundUnchecked(limit: Int): List<SoundCheck>
+
+    @Query("UPDATE stickers SET sound_kind = :kind WHERE id = :id")
+    suspend fun setSoundKind(id: Long, kind: String)
+
     @Query(
         """
         SELECT s.id, s.sha256, s.format, s.is_animated AS isAnimated, s.frame_count AS frameCount, s.width, s.height,
                s.duration_ms AS durationMs, s.size_bytes AS sizeBytes, s.thumbnail_path AS thumbnailPath, s.status,
-               s.status_error AS statusError,
+               s.status_error AS statusError, s.sound_kind AS soundKind,
                (SELECT f.uri FROM sticker_files f WHERE f.sticker_id = s.id AND f.missing_since IS NULL LIMIT 1) AS primaryUri,
                (SELECT MAX(f.last_modified) FROM sticker_files f WHERE f.sticker_id = s.id) AS newest,
                (SELECT COUNT(*) FROM sticker_files f WHERE f.sticker_id = s.id AND f.missing_since IS NULL) AS fileCount

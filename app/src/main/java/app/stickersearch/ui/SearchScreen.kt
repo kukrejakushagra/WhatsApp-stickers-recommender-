@@ -90,7 +90,10 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
             }
         }
     }
-    val tap: (StickerRow) -> Unit = if (selecting) { r -> actions.toggleSelected(r.id) } else { r -> dismissKeyboard(); onOpen(r) }
+    // Tapping a sticker with sound plays it, as in WhatsApp, and opens it.
+    val tap: (StickerRow) -> Unit = if (selecting) { r -> actions.toggleSelected(r.id) } else { r ->
+        dismissKeyboard(); if (r.hasSound) actions.playStickerSound(r); onOpen(r)
+    }
     // Long-press anywhere sends straight to WhatsApp (not while picking stickers for a pack).
     val send: ((StickerRow) -> Unit)? = if (selecting) null else { r -> dismissKeyboard(); actions.sendViaWhatsApp(r) }
     // An empty search box shows the whole library, newest first, with its filters.
@@ -105,6 +108,14 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
         else library.filterNot { it.isLottie() }
     var naming by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
+    // The stickers in the grid, top to bottom, for drag-to-select.
+    val gridOrder = when {
+        assist.attachments.isNotEmpty() -> if (assist.done) assist.suggestions + assist.found else emptyList()
+        s.query.isNotBlank() -> s.results + if (s.searching) emptyList() else s.related.map { it.first }
+        else -> library
+    }.map { it.id }.distinct()
+    val tiles = remember { TileBounds() }
+    val byIdForDrag = remember(all) { all.associateBy { it.id } }
     val monthFmt = remember { java.text.SimpleDateFormat("MMM yyyy", java.util.Locale.getDefault()) }
     // Back to the top when switching between browsing and results, or changing the filter.
     LaunchedEffect(browsing, filter) { gridState.scrollToItem(0) }
@@ -184,7 +195,14 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     Box(Modifier.fillMaxWidth().weight(1f)) {
     LazyVerticalGrid(
         // Three columns on phones, more on tablets and unfolded foldables.
-        GridCells.Adaptive(minSize = 96.dp), Modifier.fillMaxSize().nestedScroll(hideOnScroll), state = gridState,
+        GridCells.Adaptive(minSize = 96.dp),
+        Modifier.fillMaxSize().nestedScroll(hideOnScroll).dragSelect(
+            gridState, tiles, gridOrder, state.selected,
+            // A long press that stays put: sends (or, while selecting, ticks the sticker).
+            onLongPress = { id -> byIdForDrag[id]?.let { r -> if (selecting) actions.toggleSelected(id) else send?.invoke(r) } },
+            onSelect = { ids -> dismissKeyboard(); actions.setSelected(ids) },
+        ),
+        state = gridState,
         // Extra end padding while browsing keeps the fast-scroll handle off the last column.
         contentPadding = PaddingValues(start = 16.dp, end = if (browsing) 30.dp else 16.dp, bottom = bottomRoom + if (selecting) 112.dp else 0.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -260,7 +278,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
                                 KdsMediaTile(onClick = { tap(r) }, modifier = Modifier.size(84.dp), label = tileLabel(r), onLongClick = send?.let { f -> { f(r) } },
                                     actionIcon = R.drawable.ic_kds_send, actionLabel = "Send in WhatsApp",
                                     onAction = if (r.isLottie() || r.primaryUri == null) null else send?.let { f -> { f(r) } },
-                                    actionBusy = state.sendingId == r.id, selectable = selecting, picked = r.id in state.selected) {
+                                    actionBusy = state.sendingId == r.id, selectable = selecting, picked = r.id in state.selected, sound = r.hasSound) {
                                     Thumb(r.thumbnailPath, Modifier.fillMaxSize())
                                 }
                             }
@@ -283,22 +301,22 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
         if (assist.attachments.isNotEmpty() && assist.done) {
             if (assist.suggestions.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("Suggested replies") }
-                items(assist.suggestions, key = { "s${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "s${r.id}") }
+                items(assist.suggestions, key = { "s${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "s${r.id}", tiles) }
             }
             if (assist.found.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("In your images") }
-                items(assist.found, key = { "f${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "f${r.id}") }
+                items(assist.found, key = { "f${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "f${r.id}", tiles) }
             }
         } else if (s.query.isNotBlank()) {
             items(s.results, key = { it.id }) { r ->
-                ResultTile(r, s.matched[r.id].orEmpty().ifEmpty { listOf(" ") }, tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, r.id)
+                ResultTile(r, s.matched[r.id].orEmpty().ifEmpty { listOf(" ") }, tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, r.id, tiles)
             }
             if (s.related.isNotEmpty() && !s.searching) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("Related") }
-                items(s.related, key = { "r${it.first.id}" }) { (r, why) -> ResultTile(r, listOf(why), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "r${r.id}") }
+                items(s.related, key = { "r${it.first.id}" }) { (r, why) -> ResultTile(r, listOf(why), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "r${r.id}", tiles) }
             }
         } else {
-            items(library, key = { "l${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "l${r.id}") }
+            items(library, key = { "l${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "l${r.id}", tiles) }
         }
     }
     if (browsing && library.isNotEmpty()) {
@@ -341,11 +359,12 @@ private fun SectionLabel(text: String) {
 private fun ResultTile(
     r: StickerRow, why: List<String>, onTap: (StickerRow) -> Unit, selecting: Boolean = false, picked: Boolean = false,
     onSend: ((StickerRow) -> Unit)? = null, sending: Boolean = false,
-    anim: TileAnim = TileAnim.Off, key: Any? = null,
+    anim: TileAnim = TileAnim.Off, key: Any? = null, tiles: TileBounds? = null,
 ) {
     Column {
+        // Long press (send, or drag to select) is handled by the grid itself.
         KdsMediaTile(onClick = { onTap(r) }, label = tileLabel(r), selectable = selecting, picked = picked,
-            onLongClick = onSend?.let { f -> { f(r) } },
+            modifier = Modifier.trackTile(tiles, key ?: r.id, r.id), sound = r.hasSound,
             // Lottie stickers can't go into WhatsApp packs, so they get no send button.
             actionIcon = R.drawable.ic_kds_send, actionLabel = "Send in WhatsApp",
             onAction = onSend?.takeIf { !r.isLottie() && r.primaryUri != null }?.let { f -> { f(r) } }, actionBusy = sending) {

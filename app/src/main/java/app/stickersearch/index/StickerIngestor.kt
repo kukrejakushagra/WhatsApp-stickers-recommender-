@@ -65,6 +65,7 @@ class StickerIngestor(
                     sha256 = sha, format = format.format.name, isAnimated = format.isAnimated,
                     frameCount = format.frameCount, width = format.width, height = format.height,
                     sizeBytes = bytes.size.toLong(), status = StickerStatus.DISCOVERED, createdAt = now, updatedAt = now,
+                    soundKind = app.stickersearch.media.WebpInspect.soundKind(bytes),
                 ),
             ) to true)
         }

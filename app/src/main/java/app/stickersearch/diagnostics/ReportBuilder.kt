@@ -76,7 +76,8 @@ object ReportBuilder {
                         put("topDirectories", JSONArray().apply {
                             r.inventory.entries.sortedByDescending { it.value.fileCount }.take(40).forEach { (dir, st) ->
                                 put(JSONObject().put("dir", dir).put("files", st.fileCount)
-                                    .put("bytes", st.totalBytes).put("nomedia", st.hasNoMedia))
+                                    .put("bytes", st.totalBytes).put("nomedia", st.hasNoMedia)
+                                    .put("extensions", JSONObject(st.extensions as Map<*, *>)))
                             }
                         })
                     })

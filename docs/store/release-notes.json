@@ -62,5 +62,9 @@
   "59": {
     "en-GB": "• Animated stickers of any size can now go into your WhatsApp packs: they're resized to 512×512 and made small enough automatically\n• Stickers with sound: if a sticker file holds a sound, its page shows Has sound with a Play button\n• File details now list any extra data found in a sticker file",
     "hi-IN": "• किसी भी आकार के ऐनिमेटेड स्टिकर अब आपके WhatsApp पैक में जा सकते हैं: उन्हें अपने आप 512×512 और सही साइज़ का बना दिया जाता है\n• आवाज़ वाले स्टिकर: अगर स्टिकर फ़ाइल में आवाज़ है, तो उसके पेज पर आवाज़ है और चलाने का बटन दिखता है\n• फ़ाइल विवरण में अब स्टिकर फ़ाइल में मिला कोई भी अतिरिक्त डेटा दिखता है"
+  },
+  "60": {
+    "en-GB": "• Stickers with sound show a speaker in the corner; tap one to hear it\n• Long-press a sticker and slide across others to select up to 30 for a pack\n• Add to pack is one tap: it adds the sticker and opens your pack in WhatsApp\n• Search results always match what you typed, even if you don't press search",
+    "hi-IN": "• आवाज़ वाले स्टिकर के कोने में स्पीकर दिखता है; सुनने के लिए उस पर टैप करें\n• किसी स्टिकर को दबाकर रखें और दूसरों पर उंगली सरकाएँ, एक पैक के लिए 30 तक चुनें\n• पैक में जोड़ें अब एक टैप है: स्टिकर जुड़ता है और WhatsApp में आपका पैक खुलता है\n• खोज के नतीजे हमेशा लिखे हुए शब्दों से मेल खाते हैं, खोज बटन दबाए बिना भी"
   }
 }

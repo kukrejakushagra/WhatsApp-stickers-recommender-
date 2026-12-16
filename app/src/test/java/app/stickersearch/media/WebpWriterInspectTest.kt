@@ -65,3 +65,22 @@ class WebpWriterInspectTest {
         assertEquals(false, e.isAudio)
     }
 }
+
+class SoundSniffTest {
+    @Test fun randomPictureBytesAreNotSound() {
+        val rnd = java.util.Random(7)
+        repeat(20) {
+            val b = ByteArray(200_000).also { rnd.nextBytes(it) }
+            // Plant loose signatures the strict check must reject.
+            "OggS".toByteArray().copyInto(b, 5000); b[5004] = 1
+            "ftyp".toByteArray().copyInto(b, 9000)
+            assertEquals("", WebpInspect.soundKind(b))
+        }
+    }
+
+    @Test fun oggFirstPageInsideFileIsSound() {
+        val b = ByteArray(5000)
+        "OggS".toByteArray().copyInto(b, 1200); b[1204] = 0; b[1205] = 2
+        assertEquals("Ogg (Opus/Vorbis) audio", WebpInspect.soundKind(b))
+    }
+}

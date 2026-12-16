@@ -45,6 +45,8 @@ data class StickerEntity(
     @ColumnInfo(name = "last_used_at") val lastUsedAt: Long? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long,
     @ColumnInfo(name = "updated_at") val updatedAt: Long,
+    /** What sound the file carries (WhatsApp's sound stickers): null = not checked yet, "" = none. */
+    @ColumnInfo(name = "sound_kind") val soundKind: String? = null,
 ) {
     // ByteArray fields: identity equality is fine for an entity.
     override fun equals(other: Any?) = other is StickerEntity && other.id == id && other.updatedAt == updatedAt && other.status == status

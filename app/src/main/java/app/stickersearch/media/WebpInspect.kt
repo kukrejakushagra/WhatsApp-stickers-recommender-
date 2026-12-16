@@ -33,14 +33,40 @@ object WebpInspect {
         return out
     }
 
-    /** Where a recognisable audio stream starts inside the file, if anywhere. */
+    /** The kind of sound the sticker file carries, or "" when it has none. */
+    fun soundKind(b: ByteArray): String = runCatching { extras(b).firstOrNull { it.isAudio }?.kind }.getOrNull().orEmpty()
+
+    /**
+     * Where a recognisable audio stream starts inside the file, if anywhere. Only strict signatures
+     * count (an Ogg first page, a sane MP4 "ftyp" box), so compressed picture data can't pass for sound.
+     */
     private fun sniffAnywhere(b: ByteArray): List<Extra> {
-        val ogg = indexOf(b, "OggS".toByteArray())
-        if (ogg >= 0) return listOf(Extra("inside the file", ogg, b.size - ogg, "Ogg (Opus/Vorbis) audio"))
-        val ftyp = indexOf(b, "ftyp".toByteArray())
-        if (ftyp >= 4) return listOf(Extra("inside the file", ftyp - 4, b.size - ftyp + 4, "MP4/M4A audio or video"))
+        var from = 0
+        while (true) {
+            val i = indexOf(b, "OggS".toByteArray(), from)
+            if (i < 0) break
+            // Version 0, "beginning of stream" page, and the page header fits.
+            if (i + 27 <= b.size && b[i + 4].toInt() == 0 && (b[i + 5].toInt() and 0x02) != 0) {
+                return listOf(Extra("inside the file", i, b.size - i, "Ogg (Opus/Vorbis) audio"))
+            }
+            from = i + 1
+        }
+        from = 4
+        while (true) {
+            val i = indexOf(b, "ftyp".toByteArray(), from)
+            if (i < 0) break
+            val box = le32be(b, i - 4)
+            val brandOk = i + 8 <= b.size && (i + 4 until i + 8).all { b[it].toInt().toChar().let { c -> c.isLetterOrDigit() || c == ' ' } }
+            if (box in 16..64 && box % 4 == 0 && brandOk) {
+                return listOf(Extra("inside the file", i - 4, b.size - i + 4, "MP4/M4A audio or video"))
+            }
+            from = i + 1
+        }
         return emptyList()
     }
+
+    private fun le32be(b: ByteArray, i: Int) =
+        ((b[i].toInt() and 0xFF) shl 24) or ((b[i + 1].toInt() and 0xFF) shl 16) or ((b[i + 2].toInt() and 0xFF) shl 8) or (b[i + 3].toInt() and 0xFF)
 
     fun sniff(b: ByteArray, at: Int, len: Int): String? {
         fun has(s: String, off: Int = 0) = at + off + s.length <= b.size && len >= off + s.length &&
@@ -72,8 +98,8 @@ object WebpInspect {
         else -> "bin"
     }
 
-    private fun indexOf(b: ByteArray, pat: ByteArray): Int {
-        outer@ for (i in 0..b.size - pat.size) {
+    private fun indexOf(b: ByteArray, pat: ByteArray, from: Int = 0): Int {
+        outer@ for (i in from.coerceAtLeast(0)..b.size - pat.size) {
             for (j in pat.indices) if (b[i + j] != pat[j]) continue@outer
             return i
         }
