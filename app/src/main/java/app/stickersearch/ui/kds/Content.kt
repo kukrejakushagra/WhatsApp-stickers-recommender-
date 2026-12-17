@@ -230,9 +230,9 @@ enum class CalloutTone { NEUTRAL, BRAND, WARNING, ERROR }
 fun KdsCallout(text: String, tone: CalloutTone, modifier: Modifier = Modifier, title: String? = null, @DrawableRes icon: Int? = null) {
     val c = Kds.colors
     val (bg, fg) = when (tone) {
-        CalloutTone.NEUTRAL -> c.secondary.copy(alpha = 0.9f) to c.mutedForeground
-        CalloutTone.BRAND -> c.brandSoft.copy(alpha = 0.9f) to c.brand
-        CalloutTone.WARNING -> c.warningSoft.copy(alpha = 0.9f) to c.warning
+        CalloutTone.NEUTRAL -> c.secondary to c.mutedForeground
+        CalloutTone.BRAND -> c.brandSoft to c.brand
+        CalloutTone.WARNING -> c.warningSoft to c.warning
         CalloutTone.ERROR -> c.destructive.copy(alpha = 0.1f) to c.destructiveText
     }
     val ic = icon ?: when (tone) {
@@ -242,7 +242,7 @@ fun KdsCallout(text: String, tone: CalloutTone, modifier: Modifier = Modifier, t
     }
     val shape = RoundedCornerShape(KdsRadius.lg)
     Row(
-        modifier.fillMaxWidth().background(bg, shape).border(1.dp, c.glassBorder, shape).padding(12.dp),
+        modifier.fillMaxWidth().background(bg, shape).border(1.dp, c.border, shape).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         KdsIcon(ic, 14.dp, fg, Modifier.padding(top = 1.dp))
@@ -320,7 +320,7 @@ fun KdsMediaTile(
     Box(modifier.aspectRatio(1f)) {
     Box(
         Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(shape).background(c.glassClear).border(if (picked) 2.dp else 1.dp, if (picked) c.brand else c.glassBorder, shape)
+            .clip(shape).background(c.secondary).border(if (picked) 2.dp else 1.dp, if (picked) c.brand else c.border, shape)
             .combinedClickable(
                 role = if (selectable) Role.Checkbox else Role.Image, onClick = onClick,
                 onLongClickLabel = if (onLongClick != null) "Send in WhatsApp" else null,
@@ -353,9 +353,9 @@ fun KdsMediaTile(
                 .semantics { actionLabel?.let { contentDescription = it } },
             contentAlignment = Alignment.Center,
         ) {
-            // White ring and shadow keep it visible on any sticker and in both themes.
+            // The white ring keeps it visible on any sticker and in both themes.
             Box(
-                Modifier.size(26.dp).shadow(2.dp, CircleShape).background(c.brand, CircleShape)
+                Modifier.size(26.dp).background(c.brand, CircleShape)
                     .border(1.5.dp, Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {

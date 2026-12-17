@@ -83,8 +83,8 @@ fun KdsToastHost(message: String?, onShown: () -> Unit, modifier: Modifier = Mod
             visible ?: "",
             style = Kds.type.bodyStrong, color = c.background,
             modifier = Modifier.widthIn(max = 360.dp)
-                .shadow(16.dp, shape)
-                .background(c.foreground.copy(alpha = 0.94f), shape)
+                .floatShadow(shape)
+                .background(c.foreground, shape)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         )
     }
@@ -189,8 +189,7 @@ fun KdsDialog(
     val shape = RoundedCornerShape(KdsRadius.xl)
     Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.widthIn(max = 340.dp).shadow(24.dp, shape).glass(Glass.FLOATING, shape)
-                .border(1.dp, c.border, shape).padding(20.dp),
+            Modifier.widthIn(max = 340.dp).glass(Glass.FLOATING, shape).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(title, style = Kds.type.titleSm, color = c.foreground)

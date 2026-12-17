@@ -52,8 +52,7 @@ internal fun ChooseWhatsAppDialog(onChoose: (String) -> Unit, onDismiss: () -> U
     val shape = RoundedCornerShape(KdsRadius.xl)
     Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.widthIn(max = 360.dp).shadow(24.dp, shape).glass(Glass.FLOATING, shape)
-                .border(1.dp, Kds.colors.border, shape).padding(20.dp),
+            Modifier.widthIn(max = 360.dp).glass(Glass.FLOATING, shape).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Send with which app?", style = Kds.type.titleSm, color = Kds.colors.foreground)
@@ -80,8 +79,7 @@ internal fun NameDialog(
     val shape = RoundedCornerShape(KdsRadius.xl)
     Dialog(onDismissRequest = onDismiss) {
         Column(
-            Modifier.widthIn(max = 360.dp).shadow(24.dp, shape).glass(Glass.FLOATING, shape)
-                .border(1.dp, Kds.colors.border, shape).padding(20.dp),
+            Modifier.widthIn(max = 360.dp).glass(Glass.FLOATING, shape).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(title, style = Kds.type.titleSm, color = Kds.colors.foreground)
@@ -133,8 +131,8 @@ internal fun PackSheet(info: PackInfo, state: UiState, actions: AppActions, onDi
                 val row = bySha[sha]
                 Box(Modifier.size(76.dp)) {
                     Box(
-                        Modifier.fillMaxSize().clip(RoundedCornerShape(KdsRadius.md)).background(Kds.colors.glassClear)
-                            .border(1.dp, Kds.colors.glassBorder, RoundedCornerShape(KdsRadius.md)).padding(4.dp),
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(KdsRadius.md)).background(Kds.colors.secondary)
+                            .border(1.dp, Kds.colors.border, RoundedCornerShape(KdsRadius.md)).padding(4.dp),
                     ) { Thumb(row?.thumbnailPath, Modifier.fillMaxSize()) }
                     Box(
                         Modifier.align(Alignment.TopEnd).padding(2.dp).size(24.dp)

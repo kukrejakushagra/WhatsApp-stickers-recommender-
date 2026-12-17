@@ -141,7 +141,7 @@ internal fun StickerSheet(
     val compact = Adaptive.short(screenHeightDp())
     val preview: @Composable () -> Unit = {
         Box(
-            Modifier.fillMaxWidth().height(if (compact) 120.dp else if (asPane) 240.dp else 180.dp).clip(RoundedCornerShape(18.dp)).background(Kds.colors.glassClear),
+            Modifier.fillMaxWidth().height(if (compact) 120.dp else if (asPane) 240.dp else 180.dp).clip(RoundedCornerShape(18.dp)).background(Kds.colors.secondary),
             contentAlignment = Alignment.Center,
         ) {
             val uri = s.primaryUri?.let(Uri::parse)
@@ -262,8 +262,8 @@ internal fun StickerSheet(
                 fr.forEach { f ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
-                            Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(Kds.colors.glassClear)
-                                .border(1.dp, Kds.colors.glassBorder, RoundedCornerShape(8.dp)).padding(4.dp),
+                            Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(Kds.colors.secondary)
+                                .border(1.dp, Kds.colors.border, RoundedCornerShape(8.dp)).padding(4.dp),
                         ) { Thumb(f.framePath, Modifier.fillMaxSize()) }
                         Text("%.1f s".format(f.timestampMs / 1000.0), style = Kds.type.labelXs.copy(fontFeatureSettings = "tnum"),
                             color = Kds.colors.mutedForeground)
@@ -379,8 +379,8 @@ private fun RelatedRow(title: String, rows: List<StickerRow>, currentId: Long, o
         rows.forEach { r ->
             val current = r.id == currentId
             Box(
-                Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(Kds.colors.glassClear)
-                    .border(if (current) 2.dp else 1.dp, if (current) Kds.colors.brand else Kds.colors.glassBorder, RoundedCornerShape(8.dp))
+                Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)).background(Kds.colors.secondary)
+                    .border(if (current) 2.dp else 1.dp, if (current) Kds.colors.brand else Kds.colors.border, RoundedCornerShape(8.dp))
                     .then(if (current) Modifier else Modifier.combinedClickable(onLongClick = { onSend(r) }) { onOpen(r) }).padding(4.dp),
             ) { Thumb(r.thumbnailPath, Modifier.fillMaxSize(), placeholder = if (r.isLottie()) R.drawable.ic_kds_spark else R.drawable.ic_kds_image) }
         }

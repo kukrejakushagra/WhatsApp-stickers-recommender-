@@ -1,5 +1,6 @@
 package app.stickersearch.ui.kds
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +49,9 @@ fun KdsSearchField(
     val c = Kds.colors
     val shape = CircleShape
     Row(
-        modifier.fillMaxWidth().height(height).glass(Glass.PANEL, shape, elevation = 4.dp).padding(start = 16.dp, end = 6.dp),
+        modifier.fillMaxWidth().height(height).background(c.background, shape)
+            // Fields are found by their edge: `input`, 3.3:1 or better on the background.
+            .border(1.dp, if (Kds.isDark) androidx.compose.ui.graphics.Color(0xFF636369) else androidx.compose.ui.graphics.Color(0xFF8C8C95), shape).padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
