@@ -78,5 +78,9 @@
   "63": {
     "en-GB": "• Fewer taps: adding to a pack that's already in WhatsApp no longer opens WhatsApp's pack screen; the stickers just appear in WhatsApp's picker\n• WhatsApp's screen still opens the first time a pack goes in, or if WhatsApp missed an update",
     "hi-IN": "• कम टैप: जो पैक पहले से WhatsApp में है, उसमें जोड़ने पर अब WhatsApp की पैक स्क्रीन नहीं खुलती; स्टिकर सीधे WhatsApp के पिकर में आ जाते हैं\n• पैक पहली बार जोड़ते समय, या WhatsApp से कोई बदलाव छूट जाने पर, WhatsApp की स्क्रीन अब भी खुलती है"
+  },
+  "64": {
+    "en-GB": "• Search first: the app opens on \"What do you want to say?\" with the keyboard ready\n• The best match comes first, with Send and Add to pack right beside it\n• Browse all your stickers from the home screen, now with a Sound filter",
+    "hi-IN": "• पहले खोज: ऐप \"आप क्या कहना चाहते हैं?\" के साथ खुलता है, कीबोर्ड तैयार रहता है\n• सबसे अच्छा मिलान सबसे ऊपर, बगल में भेजें और पैक में जोड़ें के साथ\n• होम स्क्रीन से अपने सभी स्टिकर देखें, अब साउंड फ़िल्टर के साथ"
   }
 }

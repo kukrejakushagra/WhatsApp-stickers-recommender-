@@ -98,10 +98,24 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     }
     // Long-press anywhere sends straight to WhatsApp (not while picking stickers for a pack).
     val send: ((StickerRow) -> Unit)? = if (selecting) null else { r -> dismissKeyboard(); actions.sendViaWhatsApp(r) }
-    // An empty search box shows the whole library, newest first, with its filters.
-    val browsing = s.query.isBlank() && assist.attachments.isEmpty()
-    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
     val all = state.stickers
+    // Search first: an empty search box is a home screen (what do you want to say?, recent searches,
+    // recently used). The whole library, with its filters, is one tap away under "Browse all".
+    var browseAll by rememberSaveable { mutableStateOf(false) }
+    val blank = s.query.isBlank() && assist.attachments.isEmpty()
+    val home = blank && !browseAll && all.isNotEmpty()
+    val browsing = blank && !home
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // The keyboard comes up once, the first time home shows, so you can just start typing.
+    var autoFocused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(home) {
+        if (home && !autoFocused) {
+            autoFocused = true
+            kotlinx.coroutines.delay(150)
+            runCatching { searchFocus.requestFocus(); keyboard?.show() }
+        }
+    }
     val counts = remember(all) { LibraryFilter.entries.associateWith { f -> all.count { f.matches(it) } } }
     val library = remember(all, filter) { all.filter { filter.matches(it) } }
     var naming by remember { mutableStateOf(false) }
@@ -111,6 +125,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     val gridOrder = when {
         assist.attachments.isNotEmpty() -> if (assist.done) assist.suggestions + assist.found else emptyList()
         s.query.isNotBlank() -> s.results + if (s.searching) emptyList() else s.related.map { it.first }
+        home -> emptyList()
         else -> library
     }.map { it.id }.distinct()
     val tiles = remember { TileBounds() }
@@ -120,12 +135,13 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
     LaunchedEffect(browsing, filter) { gridState.scrollToItem(0) }
     // Back first undoes what's on screen (selection, attached images, the search), and only then
     // leaves the app.
-    androidx.activity.compose.BackHandler(enabled = imeVisible || selecting || assist.attachments.isNotEmpty() || s.query.isNotEmpty()) {
+    androidx.activity.compose.BackHandler(enabled = imeVisible || selecting || assist.attachments.isNotEmpty() || s.query.isNotEmpty() || browseAll) {
         when {
             imeVisible -> dismissKeyboard()  // first Back: just put the keyboard away; the results stay
             selecting -> actions.stopSelecting()
             assist.attachments.isNotEmpty() -> actions.clearAssist()
-            else -> actions.onQueryChange("")
+            s.query.isNotEmpty() -> actions.onQueryChange("")
+            else -> { browseAll = false; filter = LibraryFilter.ALL }
         }
     }
     val scrolled by remember { derivedStateOf { gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 0 } }
@@ -155,12 +171,20 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
         }
     }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compactTop) 8.dp else 12.dp)) {
+        if (home && !compactTop) {
+            Spacer(Modifier.height(28.dp))
+            Text("What do you want to say?", style = Kds.type.titleLg, color = Kds.colors.foreground,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            Spacer(Modifier.height(16.dp))
+        }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (browseAll && blank) KdsIconButton(R.drawable.ic_kds_chev_l, "Back", { browseAll = false; filter = LibraryFilter.ALL })
             KdsSearchField(
-                height = if (compactTop) 40.dp else 48.dp,
+                height = if (compactTop) 40.dp else if (home) 56.dp else 48.dp,
+                focusRequester = searchFocus,
                 value = s.query, onValueChange = actions.onQueryChange,
                 onSearch = { if (assist.attachments.isNotEmpty()) actions.runAssist() else actions.submitSearch(); dismissKeyboard() },
-                placeholder = if (assist.attachments.isEmpty()) "Search %,d stickers".format(all.size).takeIf { all.isNotEmpty() } ?: "Describe what you want to say"
+                placeholder = if (assist.attachments.isEmpty()) (if (home) "lol, so done with work, happy bday…" else "Search %,d stickers".format(all.size)).takeIf { all.isNotEmpty() } ?: "Describe what you want to say"
                     else "Add what you want to say (optional)",
                 modifier = Modifier.weight(if (filtersInline) 0.45f else 1f),
             )
@@ -250,7 +274,7 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
                 }
                 if (assist.attachments.isNotEmpty()) {
                     AssistHeader(assist, actions, selecting)
-                } else if (s.query.isBlank()) {
+                } else if (home) {
                     if (s.recent.isNotEmpty()) {
                         // One line: scroll sideways for more.
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -290,7 +314,17 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
                             style = Kds.type.caption.copy(fontFeatureSettings = "tnum"), color = Kds.colors.mutedForeground,
                             modifier = Modifier.padding(top = 4.dp))
                     }
-                    if (all.isNotEmpty()) Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(16.dp))
+                    KdsButton("Browse all %,d stickers".format(all.size), { dismissKeyboard(); browseAll = true },
+                        variant = ButtonVariant.GHOST, size = ButtonSize.SM, icon = R.drawable.ic_kds_grid,
+                        modifier = Modifier.align(Alignment.CenterHorizontally))
+                } else if (browsing) {
+                    if (state.index.running && state.index.total > 0) {
+                        KdsProgress(state.index.done.toFloat() / state.index.total)
+                        Text("Indexing %,d of %,d".format(state.index.done, state.index.total),
+                            style = Kds.type.caption.copy(fontFeatureSettings = "tnum"), color = Kds.colors.mutedForeground,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+                    }
                 } else if (s.searched && !s.searching && s.results.isEmpty()) {
                     KdsEmptyState(R.drawable.ic_kds_search, "Nothing matched",
                         "Try other words, or fewer of them. Describing a few stickers yourself also helps.")
@@ -307,14 +341,21 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
                 items(assist.found, key = { "f${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "f${r.id}", tiles) }
             }
         } else if (s.query.isNotBlank()) {
-            items(s.results, key = { it.id }) { r ->
+            val best = s.results.firstOrNull()?.takeIf { !selecting && !s.searching }
+            if (best != null) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "best") {
+                    BestMatch(best, s.matched[best.id].orEmpty(), state, actions, tap, send, s.query, anim, tiles)
+                }
+                if (s.results.size > 1) item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("More like it") }
+            }
+            items(if (best != null) s.results.drop(1) else s.results, key = { it.id }) { r ->
                 ResultTile(r, s.matched[r.id].orEmpty().ifEmpty { listOf(" ") }, tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, r.id, tiles)
             }
             if (s.related.isNotEmpty() && !s.searching) {
                 item(span = { GridItemSpan(maxLineSpan) }) { SectionLabel("Related") }
                 items(s.related, key = { "r${it.first.id}" }) { (r, why) -> ResultTile(r, listOf(why), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "r${r.id}", tiles) }
             }
-        } else {
+        } else if (browsing) {
             items(library, key = { "l${it.id}" }) { r -> ResultTile(r, emptyList(), tap, selecting, r.id in state.selected, send, state.sendingId == r.id, anim, "l${r.id}", tiles) }
         }
     }
@@ -350,6 +391,43 @@ internal fun SearchScreen(state: UiState, actions: AppActions, onOpen: (StickerR
             initial = default, confirmLabel = "Create and add",
             onConfirm = { name -> naming = false; actions.createPacks(name) }, onDismiss = { naming = false },
         )
+    }
+}
+
+/**
+ * The first result, large, with its two actions right there: send it now, or keep it in a pack.
+ * The rest of the results follow as "More like it".
+ */
+@Composable
+private fun BestMatch(
+    r: StickerRow, why: List<String>, state: UiState, actions: AppActions, onTap: (StickerRow) -> Unit,
+    onSend: ((StickerRow) -> Unit)?, query: String, anim: TileAnim, tiles: TileBounds,
+) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+    val sendable = !r.isLottie() && r.primaryUri != null
+    Row(
+        Modifier.padding(top = 4.dp).fillMaxWidth().glass(app.stickersearch.ui.kds.Glass.PANEL, shape).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        KdsMediaTile(onClick = { onTap(r) }, label = tileLabel(r), sound = r.hasSound,
+            modifier = Modifier.size(132.dp).trackTile(tiles, "best", r.id)) {
+            AnimatedTile(r, onScreen = "best" in anim.onScreen, scrolling = anim.scrolling, enabled = anim.enabled)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column {
+                Text("BEST MATCH", style = Kds.type.overline, color = Kds.colors.mutedForeground)
+                val line = why.filter { it.isNotBlank() }.take(3).joinToString(" · ")
+                if (line.isNotBlank()) Text(line, style = Kds.type.bodyStrong, color = Kds.colors.foreground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (onSend != null && sendable) {
+                KdsButton("Send", { onSend(r) }, variant = ButtonVariant.BRAND, size = ButtonSize.MD, icon = R.drawable.ic_kds_send,
+                    block = true, loading = state.sendingId == r.id)
+            }
+            if (sendable) {
+                AddToPackButton(r, state, query.trim().replaceFirstChar { it.uppercase() }, actions, size = ButtonSize.MD,
+                    modifier = Modifier.fillMaxWidth())
+            }
+        }
     }
 }
 
@@ -444,6 +522,7 @@ internal enum class LibraryFilter(val label: String, val packName: String) {
     ANIMATED("Animated", "Animated"),
     DESCRIBED("Described", "Described"),
     NOT_DESCRIBED("Not described", "New stickers"),
+    SOUND("Sound", "Sound stickers"),
     ATTENTION("Need a look", "My stickers");
 
     fun matches(s: StickerRow) = when (this) {
@@ -452,6 +531,7 @@ internal enum class LibraryFilter(val label: String, val packName: String) {
         DESCRIBED -> s.status == app.stickersearch.data.StickerStatus.INDEXED
         NOT_DESCRIBED -> s.status == app.stickersearch.data.StickerStatus.PENDING
         ATTENTION -> s.needsAttention()
+        SOUND -> s.hasSound
     }
 }
 
